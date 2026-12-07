@@ -8,6 +8,9 @@ import zlib
 
 
 MAX_PENDING = 8
+# A failed save is retried at the next video worker start.  After this many
+# attempts the snapshot is discarded so it cannot hold a staging slot forever.
+MAX_ATTEMPTS = 3
 _COPY_CHUNK = 1024 * 1024
 
 
