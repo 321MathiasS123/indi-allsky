@@ -107,3 +107,61 @@ def test_camera_status_error_is_reported():
     assert health['status'] == 'error'
     assert health['reason'] == 'system_error'
     assert health['message'] == 'Capture unavailable: camera error.'
+
+
+def _current_night_method():
+    import ast
+    import math
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    import ephem
+
+    path = Path(__file__).resolve().parents[2] / 'indi_allsky' / 'flask' / 'views.py'
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'JsonLatestImageView')
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_currentNight')
+    namespace = {'ephem': ephem, 'math': math, 'datetime': datetime, 'timezone': timezone}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), namespace)
+    return namespace['_currentNight']
+
+
+def _sun_altitude(latitude, longitude):
+    import math
+    from datetime import datetime, timezone
+
+    import ephem
+
+    obs = ephem.Observer()
+    obs.lat, obs.lon = math.radians(latitude), math.radians(longitude)
+    obs.pressure = 0
+    obs.date = datetime.now(tz=timezone.utc)
+    sun = ephem.Sun()
+    sun.compute(obs)
+    return math.degrees(sun.alt)
+
+
+def test_capture_health_uses_current_night_not_the_rendered_page_value():
+    from types import SimpleNamespace
+
+    current_night = _current_night_method()
+    latitude, longitude = 50.0, 8.0
+    altitude = _sun_altitude(latitude, longitude)
+    night_view = SimpleNamespace(camera=SimpleNamespace(
+        latitude=latitude, longitude=longitude, elevation=None, nightSunAlt=altitude + 5))
+    day_view = SimpleNamespace(camera=SimpleNamespace(
+        latitude=latitude, longitude=longitude, elevation=0, nightSunAlt=altitude - 5))
+
+    # The page value passed as fallback is ignored when the location is known.
+    assert current_night(night_view, False) is True
+    assert current_night(day_view, True) is False
+
+
+def test_capture_health_night_falls_back_without_a_location():
+    from types import SimpleNamespace
+
+    current_night = _current_night_method()
+    view = SimpleNamespace(camera=SimpleNamespace(
+        latitude=None, longitude=None, elevation=None, nightSunAlt=-6))
+    assert current_night(view, True) is True
+    assert current_night(view, False) is False
