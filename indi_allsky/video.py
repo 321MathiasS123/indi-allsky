@@ -1584,7 +1584,12 @@ class VideoWorker(Process):
             except OSError:
                 # Cleanup must not hide the failure or stop the shared worker.
                 logger.warning('Unable to remove custom keogram: %s', outfile, exc_info=True)
-            message = str(e) if isinstance(e, ValueError) else 'Unable to create the keogram. Check the worker log for details.'
+            if isinstance(e, ValueError):
+                message = str(e)
+            elif isinstance(e, KeogramMismatchException):
+                message = 'The image size changed during this range. Choose images with the same size.'
+            else:
+                message = 'Unable to create the keogram. Check the worker log for details.'
             task.setFailed(message[:255])
             return
 
