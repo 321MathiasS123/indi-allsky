@@ -16,6 +16,8 @@ import numpy
 from PIL import Image
 import pytest
 
+from indi_allsky.exceptions import KeogramMismatchException
+
 from indi_allsky import customKeogram
 
 
@@ -52,7 +54,8 @@ def environment(tmp_path):
                      request=flask.request, jsonify=flask.jsonify, send_file=flask.send_file,
                      url_for=flask.url_for, customKeogram=customKeogram,
                      datetime=datetime, timedelta=timedelta, os=os,
-                     asi676mc_calibration=SimpleNamespace(cleanup_expired_sessions=lambda: 0))
+                     asi676mc_calibration=SimpleNamespace(cleanup_expired_sessions=lambda: 0),
+                     KeogramMismatchException=KeogramMismatchException)
     load_nodes(ROOT / 'indi_allsky/flask/views.py', {'AjaxCustomKeogramView', 'CustomKeogramView'}, namespace)
     handler = namespace['AjaxCustomKeogramView']()
     handler.login_disabled = False
@@ -188,6 +191,19 @@ def test_shape_change_reports_failure_and_removes_partial_output(environment):
     assert task.state.name == 'FAILED'
     assert 'image shape changed' in task.result
     assert not customKeogram.output_path(env.path, task_id).exists()
+
+
+def test_keogram_size_mismatch_has_a_clear_message(environment, monkeypatch):
+    env = environment
+    add_image(env, 15)
+
+    def mismatch(*args, **kwargs):
+        raise KeogramMismatchException()
+
+    monkeypatch.setattr(customKeogram, 'generate', mismatch)
+    task_id, task = run_job(env, submit(env))
+    assert task.state.name == 'FAILED'
+    assert 'image size changed' in task.result
 
 
 @pytest.mark.parametrize('cleanup_denied', [False, True])
