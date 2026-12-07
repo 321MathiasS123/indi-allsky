@@ -83,6 +83,22 @@ class CapturePeriodQueue:
                 self.image_queue.put(marker)
             self._closing.clear()
 
+    def abandon(self):
+        """Release closing markers when the in-flight frame will never arrive.
+
+        The marker keeps the missing frame's sequence number, so the image
+        worker records the period as incomplete and still runs its end jobs
+        from the images it received.  Dropping the markers would leave their
+        QUEUED video tasks unreachable until startup expires them.
+        """
+        with self._lock:
+            if self._passive:
+                return
+            self._waiting = False
+            for marker in self._closing:
+                self.image_queue.put(marker)
+            self._closing.clear()
+
     def end_period(self, camera_id, day_date, night, tasks):
         with self._lock:
             marker = {'period_end': {
