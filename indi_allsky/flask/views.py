@@ -315,6 +315,22 @@ class JsonLatestImageView(JsonView):
         self.history_seconds = 900
 
 
+    def _currentNight(self, fallback):
+        """Return whether the sun is below the camera's night altitude now."""
+        try:
+            obs = ephem.Observer()
+            obs.lon = math.radians(float(self.camera.longitude))
+            obs.lat = math.radians(float(self.camera.latitude))
+            obs.elevation = float(self.camera.elevation or 0)
+            obs.pressure = 0  # match the page and capture calculations
+            obs.date = datetime.now(tz=timezone.utc)
+            sun = ephem.Sun()
+            sun.compute(obs)
+            return math.degrees(sun.alt) <= float(self.camera.nightSunAlt)
+        except (AttributeError, TypeError, ValueError):
+            return fallback
+
+
     def getCaptureHealth(self, night):
         now_timestamp = time.time()
         stale_seconds = capture_stale_seconds(self.indi_allsky_config, night)
@@ -446,7 +462,9 @@ class JsonLatestImageView(JsonView):
         }
 
         if self.capture_health_enabled:
-            data['capture_health'] = self.getCaptureHealth(night)
+            # The page's night value is frozen when it was rendered; a page
+            # left open across sunrise/sunset must not use the old mode.
+            data['capture_health'] = self.getCaptureHealth(self._currentNight(night))
 
 
         if self.indi_allsky_config.get('FOCUS_MODE', False):
