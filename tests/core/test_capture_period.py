@@ -835,3 +835,50 @@ def test_killed_producer_after_put_cannot_hide_a_frame_lost_in_its_feeder():
             producer.join(5)
         output.close()
         output.join_thread()
+
+
+def test_abandoned_frame_releases_closing_jobs_and_marks_the_gap():
+    outgoing = queue.Queue()
+    producer = CapturePeriodQueue(outgoing)
+    producer.begin(1, (1, 0), DAY, 20)
+    producer.end_period(1, DAY.isoformat(), True, [{'task_id': 7}])
+    assert outgoing.empty()
+    producer.abandon()
+    assert not producer.waiting
+    marker = outgoing.get_nowait()
+    assert marker['period_end']['tasks'] == [{'task_id': 7}]
+    assert marker['period_end']['last_sequence'] == 1
+    assert outgoing.empty()
+    # The missing frame is reported as a gap instead of a silent success.
+    tracker = CaptureSequenceTracker()
+    assert PERIOD in tracker.check(marker['period_end'], marker=True)
+    # The next exposure may start once the lost frame was abandoned.
+    producer.begin(1, (1, 0), DAY, 20)
+    assert producer.waiting
+
+
+def test_failed_capture_worker_hands_closing_jobs_to_the_renderer():
+    outgoing = queue.Queue()
+    producer = CapturePeriodQueue(outgoing)
+    producer.begin(1, (1, 0), DAY, 20)
+    producer.end_period(1, DAY.isoformat(), True, [{'task_id': 7}])
+    errors = queue.Queue()
+    Worker = methods('capture.py', 'CaptureWorker', ['run', '_releaseClosingPeriods'], {
+        'signal': SimpleNamespace(signal=lambda *a: None, SIGHUP=1, SIGTERM=15, SIGINT=2, SIGALRM=14, SIGUSR1=10),
+        'traceback': __import__('traceback'), 'logger': logging.getLogger('test'),
+        'CaptureTimeoutError': type('CaptureTimeoutError', (TimeoutError,), {}),
+    })
+    worker = Worker()
+    worker.sighup_handler_worker = worker.sigterm_handler_worker = None
+    worker.sigint_handler_worker = worker.sigalarm_handler_worker = None
+    worker.frame_timeout_handler = None
+    worker._period_queue = producer
+    worker.error_q = errors
+
+    def lost_frame():
+        raise RuntimeError('Camera frame did not arrive; outgoing capture period incomplete')
+    worker.saferun = lost_frame
+    with pytest.raises(RuntimeError):
+        worker.run()
+    assert outgoing.get_nowait()['period_end']['tasks'] == [{'task_id': 7}]
+    assert not errors.empty()

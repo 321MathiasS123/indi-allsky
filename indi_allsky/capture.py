@@ -342,10 +342,23 @@ class CaptureWorker(Process):
         try:
             self.saferun()
         except Exception as e:
+            self._releaseClosingPeriods()
             tb = traceback.format_exc()
             self.error_q.put((str(e), tb))
             raise e
 
+
+
+    def _releaseClosingPeriods(self):
+        # A failed worker must still hand its end-of-period jobs to the image
+        # worker; otherwise the QUEUED timelapse/keogram tasks are orphaned.
+        period_queue = getattr(self, '_period_queue', None)
+        if period_queue is None:
+            return
+        try:
+            period_queue.abandon()
+        except Exception:
+            logger.exception('Unable to release closing capture periods')
 
 
     def saferun(self):
