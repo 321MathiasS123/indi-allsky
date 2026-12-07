@@ -7583,14 +7583,25 @@ class IndiAllskyGalleryViewer(FlaskForm):
 
 
         images_query = images_query\
-            .order_by(IndiAllSkyDbImageTable.createDate.desc())
+            .order_by(
+                IndiAllSkyDbImageTable.createDate.desc(),
+                IndiAllSkyDbImageTable.id.desc(),
+                IndiAllSkyDbPanoramaImageTable.id.desc(),
+            )
 
 
         image_rows = images_query.all()
         app.logger.info('Found %d images for gallery', len(image_rows))
 
         images_data = list()
+        seen_image_ids = set()
         for img, thumb, panorama in image_rows:
+            # Two panoramas with the same timestamp would otherwise repeat the
+            # image; the rows are ordered so the newest panorama comes first.
+            if img.id in seen_image_ids:
+                continue
+            seen_image_ids.add(img.id)
+
             try:
                 image_url = img.getUrl(s3_prefix=self.s3_prefix, local=self.local)
                 thumbnail_url = thumb.getUrl(s3_prefix=self.s3_prefix, local=self.local)
