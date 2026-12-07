@@ -697,3 +697,54 @@ def test_fits_upload_name_uses_captured_enqueue_clock_across_midnight(deferred):
     assert len(rows) == 1
     assert Path(rows[0].data['remote_file']) == expected
     uploader.upload_q.put.assert_called_once_with({'task_id': rows[0].id})
+
+
+def test_repeated_failures_discard_the_snapshot_and_free_its_slot(tmp_path, monkeypatch):
+    fits_save = importlib.import_module('indi_allsky.fits_save')
+    save, worker, entries, _, _ = video_fixture(tmp_path)
+    discard = load_methods('video.py', 'VideoWorker', ['_discardFitsSnapshot'], dict(
+        fits_save=fits_save, logger=logging.getLogger(__name__), timedelta=timedelta,
+        NotificationCategory=SimpleNamespace(WORKER='worker'),
+    ))._discardFitsSnapshot
+    worker._discardFitsSnapshot = lambda task, source: discard(worker, task, source)
+    task, job, source, destination, expected = pending_job(tmp_path)
+    monkeypatch.setattr(fits_save, 'publish', Mock(side_effect=OSError('disk write failed')))
+
+    for attempt in range(1, fits_save.MAX_ATTEMPTS):
+        save(worker, task, **job)
+        assert task.data['attempts'] == attempt
+        assert source.read_bytes() == expected
+    assert fits_save.pending_count(tmp_path) == 1
+
+    save(worker, task, **job)
+
+    assert task.state == STATES.FAILED
+    assert task.data['attempts'] == fits_save.MAX_ATTEMPTS
+    assert not source.exists()
+    assert fits_save.pending_count(tmp_path) == 0
+    assert entries == []
+
+
+@pytest.mark.parametrize('attempts,retried', [(1, True), (2, True), (3, False)])
+def test_restart_retries_failed_snapshots_until_attempts_run_out(tmp_path, attempts, retried):
+    fits_save = importlib.import_module('indi_allsky.fits_save')
+    failed, job, source, _, _ = pending_job(tmp_path)
+    failed.id, failed.state = 5, STATES.FAILED
+    failed.data['attempts'] = attempts
+    model = SimpleNamespace(query=Query([failed]), queue=Task.queue, state=Task.state,
+                            id=Task.id, data=Task.data)
+    namespace = dict(
+        fits_save=fits_save, TaskQueueState=STATES, TaskQueueQueue=QUEUES,
+        IndiAllSkyDbTaskQueueTable=model, logger=logging.getLogger(__name__),
+        timedelta=timedelta, NotificationCategory=SimpleNamespace(WORKER='worker'),
+    )
+    methods = load_methods('video.py', 'VideoWorker', ['_resumeFitsSaves', '_discardFitsSnapshot'], namespace)
+    resumed = []
+    video = SimpleNamespace(image_dir=tmp_path, _miscDb=Mock(),
+                            processTask=lambda item: resumed.append(item['task_id']))
+    video._discardFitsSnapshot = lambda task, path: methods._discardFitsSnapshot(video, task, path)
+
+    methods._resumeFitsSaves(video)
+
+    assert resumed == ([5] if retried else [])
+    assert source.exists() is retried

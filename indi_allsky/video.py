@@ -261,9 +261,22 @@ class VideoWorker(Process):
             .filter(IndiAllSkyDbTaskQueueTable.data['action'].as_string() == 'saveFits')\
             .filter(IndiAllSkyDbTaskQueueTable.state.in_((
                 TaskQueueState.QUEUED, TaskQueueState.RUNNING, TaskQueueState.SUCCESS,
+                TaskQueueState.FAILED,
             )))\
             .order_by(IndiAllSkyDbTaskQueueTable.id.asc()).all()
         for task in tasks:
+            if task.state == TaskQueueState.FAILED:
+                # Retry a retained snapshot; one that is gone or has used up
+                # its attempts must not hold a staging slot forever.
+                try:
+                    source = fits_save.source_path(self.image_dir, task.data['kwargs']['source'])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if not source.exists():
+                    continue
+                if int((task.data or {}).get('attempts', 1)) >= fits_save.MAX_ATTEMPTS:
+                    self._discardFitsSnapshot(task, source)
+                    continue
             if task.state == TaskQueueState.SUCCESS:
                 # A crash immediately after the success commit may leave only
                 # its staging file. Do not let that consume a staging slot.
@@ -300,11 +313,20 @@ class VideoWorker(Process):
             task.setSuccess('Saved FITS: {0:s}'.format(str(filename)))
         except Exception as e:
             db.session.rollback()
-            task.setFailed('FITS save failed; snapshot retained: {0:s}'.format(str(e))[:255])
+            data = dict(task.data or {})
+            data['attempts'] = int(data.get('attempts', 0)) + 1
+            task.data = data
+            if data['attempts'] >= fits_save.MAX_ATTEMPTS:
+                task.setFailed('FITS save failed {0:d} times; snapshot discarded: {1:s}'.format(
+                    data['attempts'], str(e))[:255])
+                logger.exception('Background FITS save %d failed; giving up', task.id)
+                self._discardFitsSnapshot(task, source)
+                return
+            task.setFailed('FITS save failed; snapshot retained for retry: {0:s}'.format(str(e))[:255])
             logger.exception('Background FITS save %d failed; snapshot retained', task.id)
             self._miscDb.addNotification(
                 NotificationCategory.WORKER, 'FitsSave',
-                'Background FITS saving failed; its uncompressed snapshot was retained.',
+                'Background FITS saving failed; its uncompressed snapshot was retained for a retry.',
                 expire=timedelta(hours=4),
             )
             return
@@ -312,6 +334,25 @@ class VideoWorker(Process):
             source.unlink()
         except OSError:
             logger.exception('Unable to clean completed FITS staging for task %d', task.id)
+
+
+    def _discardFitsSnapshot(self, task, source):
+        """Free the staging slot of a save that will not be retried."""
+        try:
+            # Only ever delete a validated snapshot inside the staging folder.
+            fits_save.source_path(self.image_dir, str(source)).unlink()
+        except FileNotFoundError:
+            pass
+        except (OSError, TypeError, ValueError):
+            logger.exception('Unable to discard FITS staging for task %d', task.id)
+            return
+        logger.error('Discarded FITS snapshot of task %d after %d failed attempts',
+                     task.id, fits_save.MAX_ATTEMPTS)
+        self._miscDb.addNotification(
+            NotificationCategory.WORKER, 'FitsSave',
+            'Background FITS saving failed repeatedly; the FITS file of one image was not saved.',
+            expire=timedelta(hours=12),
+        )
 
 
     def _loadAsi676mcCalibrationDatabase(self, source_details, progress_callback):
