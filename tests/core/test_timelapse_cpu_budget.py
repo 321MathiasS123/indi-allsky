@@ -16,6 +16,33 @@ SOURCE = Path(__file__).resolve().parents[2] / 'indi_allsky' / 'timelapse.py'
 
 @pytest.mark.parametrize('setting,expected', [(None, 1), (0, 0), (2, 2), ('invalid', 1)])
 def test_timelapse_bounds_input_filter_and_output_threads(tmp_path, setting, expected):
+    command = build_command(tmp_path, setting, '-metadata title=sunset')
+    input_index = command.index('-i')
+    thread_indices = [index for index, value in enumerate(command) if value == '-threads']
+    if expected:
+        assert len(thread_indices) == 2
+        assert thread_indices[0] < input_index < thread_indices[1]
+        assert [command[index + 1] for index in thread_indices] == [str(expected)] * 2
+        assert command[command.index('-filter_threads') + 1] == str(expected)
+        assert command[command.index('-filter_complex_threads') + 1] == str(expected)
+    else:
+        assert thread_indices == []
+        assert '-filter_threads' not in command
+        assert '-filter_complex_threads' not in command
+    assert command[command.index('-c:v') + 1] == 'libx264'
+    assert command[command.index('-b:v') + 1] == '5000k'
+    assert command[command.index('-vf') + 1] == 'scale=-2:2160'
+    assert command[-1] == str(tmp_path / 'video.mp4')
+
+
+def test_user_output_threads_in_extra_options_take_precedence(tmp_path):
+    command = build_command(tmp_path, 1, '-threads 4')
+    thread_values = [command[index + 1] for index, value in enumerate(command) if value == '-threads']
+    # ffmpeg uses the last value given for an output option.
+    assert thread_values[-1] == '4'
+
+
+def build_command(tmp_path, setting, extra_options):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     cls = next(node for node in tree.body
                if isinstance(node, ast.ClassDef) and node.name == 'TimelapseGenerator')
@@ -39,23 +66,7 @@ def test_timelapse_bounds_input_filter_and_output_threads(tmp_path, setting, exp
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(SOURCE), 'exec'), namespace)
     generator = namespace['TimelapseGenerator'](config)
     generator.vf_scale = '-2:2160'
-    generator.ffmpeg_extra_options = '-metadata title=sunset'
+    generator.ffmpeg_extra_options = extra_options
     generator.generate(video, [source])
-    command = run.call_args.args[0]
-    input_index = command.index('-i')
-    thread_indices = [index for index, value in enumerate(command) if value == '-threads']
-    if expected:
-        assert len(thread_indices) == 2
-        assert thread_indices[0] < input_index < thread_indices[1]
-        assert [command[index + 1] for index in thread_indices] == [str(expected)] * 2
-        assert command[command.index('-filter_threads') + 1] == str(expected)
-        assert command[command.index('-filter_complex_threads') + 1] == str(expected)
-    else:
-        assert thread_indices == []
-        assert '-filter_threads' not in command
-        assert '-filter_complex_threads' not in command
-    assert command[command.index('-c:v') + 1] == 'libx264'
-    assert command[command.index('-b:v') + 1] == '5000k'
-    assert command[command.index('-vf') + 1] == 'scale=-2:2160'
-    assert command[-1] == str(video)
     preprocessor.main.assert_called_once_with([source])
+    return run.call_args.args[0]
