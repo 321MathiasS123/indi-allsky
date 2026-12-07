@@ -175,12 +175,13 @@ class TimelapseGenerator(object):
             cmd.append('scale={0:s}'.format(self.vf_scale))
 
 
+        if cpu_limit:
+            # Before the extra options, so a user's own -threads still wins.
+            cmd.extend(['-threads', str(cpu_limit)])
+
         # add extra options
         if self.ffmpeg_extra_options:
             cmd.extend(self.ffmpeg_extra_options.split(' '))
-
-        if cpu_limit:
-            cmd.extend(['-threads', str(cpu_limit)])
 
 
         # finally add filename
