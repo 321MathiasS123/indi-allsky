@@ -274,3 +274,47 @@ def test_renderer_exit_drops_unused_feedback_but_flushes_frame_queue(tmp_path):
     result = subprocess.run([sys.executable, str(script), str(source)],
                             capture_output=True, text=True, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+class CrashingWorker(Worker):
+    def __init__(self, events, name):
+        super().__init__(events, name)
+        self.exitcode = 1
+
+
+def test_repeated_renderer_failures_do_not_abort_supervisor_stop(caplog):
+    events = []
+    parent = parent_methods()()
+    parent._terminate = False
+    parent.highlight_worker = None
+    parent.image_worker = CrashingWorker(events, 'render')
+    parent.image_q = RecordedQueue(events, 'images')
+    restarts = []
+
+    def restart(manage_meter=True):
+        restarts.append(manage_meter)
+        parent.image_worker = CrashingWorker(events, 'render')
+
+    parent._startImageWorker = restart
+    parent._stopImageWorker()
+    assert len(restarts) == 3
+    assert 'could not drain captured images' in caplog.text
+
+
+def test_repeated_meter_failures_do_not_abort_supervisor_stop(caplog):
+    events = []
+    parent = parent_methods()()
+    parent._terminate = False
+    parent.highlight_worker = CrashingWorker(events, 'meter')
+    parent.highlight_input_q = RecordedQueue(events, 'input')
+    restarts = []
+
+    def restart():
+        restarts.append(True)
+        parent.highlight_worker = CrashingWorker(events, 'meter')
+
+    parent._startHighlightWorker = restart
+    parent._stopHighlightWorker()
+    assert len(restarts) == 3
+    assert parent.highlight_worker is None
+    assert 'could not drain captured images' in caplog.text

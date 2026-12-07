@@ -700,7 +700,11 @@ class IndiAllSky(object):
                 break
             attempts += 1
             if attempts > 3:
-                raise RuntimeError('Highlight meter could not drain captured images')
+                # Raising here would abort the supervisor's reload/stop path
+                # and leave the remaining workers running unsupervised.
+                logger.error('Highlight meter could not drain captured images after %d restarts; '
+                             'remaining images are skipped', attempts - 1)
+                break
             # Its FIFO stop marker remains behind the retained inputs.
             self._startHighlightWorker()
         self.highlight_worker = None
@@ -825,7 +829,11 @@ class IndiAllSky(object):
                 break
             attempts += 1
             if attempts > 3:
-                raise RuntimeError('Image worker could not drain captured images')
+                # Raising here would abort the supervisor's reload/stop path
+                # and leave the remaining workers running unsupervised.
+                logger.error('Image worker could not drain captured images after %d restarts; '
+                             'remaining images are skipped', attempts - 1)
+                break
             self._startImageWorker(manage_meter=False)
         self._resetHighlightFeedbackQueue()
 
