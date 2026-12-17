@@ -376,6 +376,9 @@ class FileUploader(Thread):
             if self.config['MQTTPUBLISH']['PORT']:
                 client.port = self.config['MQTTPUBLISH']['PORT']
 
+            client.connect_timeout = self.config['MQTTPUBLISH'].get('CONNECT_TIMEOUT', 10.0)
+            client.retries = self.config['MQTTPUBLISH'].get('RETRIES', 2)
+
         elif action == constants.TRANSFER_SYNC_V1:
             ENDPOINT_URI = constants.ENDPOINT_V1[metadata['type']]
 
