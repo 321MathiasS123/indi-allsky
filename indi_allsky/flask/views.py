@@ -2986,6 +2986,8 @@ class ConfigView(FormView):
             'MQTTPUBLISH__TLS'               : self.indi_allsky_config.get('MQTTPUBLISH', {}).get('TLS', True),
             'MQTTPUBLISH__CERT_BYPASS'       : self.indi_allsky_config.get('MQTTPUBLISH', {}).get('CERT_BYPASS', True),
             'MQTTPUBLISH__PUBLISH_IMAGE'     : self.indi_allsky_config.get('MQTTPUBLISH', {}).get('PUBLISH_IMAGE', True),
+            'MQTTPUBLISH__CONNECT_TIMEOUT'   : self.indi_allsky_config.get('MQTTPUBLISH', {}).get('CONNECT_TIMEOUT', 10.0),
+            'MQTTPUBLISH__RETRIES'           : self.indi_allsky_config.get('MQTTPUBLISH', {}).get('RETRIES', 2),
             'SYNCAPI__ENABLE'                : self.indi_allsky_config.get('SYNCAPI', {}).get('ENABLE', False),
             'SYNCAPI__BASEURL'               : self.indi_allsky_config.get('SYNCAPI', {}).get('BASEURL', 'https://example.com/indi-allsky'),
             'SYNCAPI__USERNAME'              : self.indi_allsky_config.get('SYNCAPI', {}).get('USERNAME', ''),
@@ -4067,6 +4069,8 @@ class AjaxConfigView(BaseView):
         self.indi_allsky_config['MQTTPUBLISH']['TLS']                   = bool(request.json['MQTTPUBLISH__TLS'])
         self.indi_allsky_config['MQTTPUBLISH']['CERT_BYPASS']           = bool(request.json['MQTTPUBLISH__CERT_BYPASS'])
         self.indi_allsky_config['MQTTPUBLISH']['PUBLISH_IMAGE']         = bool(request.json['MQTTPUBLISH__PUBLISH_IMAGE'])
+        self.indi_allsky_config['MQTTPUBLISH']['CONNECT_TIMEOUT']       = float(request.json['MQTTPUBLISH__CONNECT_TIMEOUT'])
+        self.indi_allsky_config['MQTTPUBLISH']['RETRIES']               = int(request.json['MQTTPUBLISH__RETRIES'])
         self.indi_allsky_config['SYNCAPI']['ENABLE']                    = bool(request.json['SYNCAPI__ENABLE'])
         self.indi_allsky_config['SYNCAPI']['BASEURL']                   = str(request.json['SYNCAPI__BASEURL'])
         self.indi_allsky_config['SYNCAPI']['USERNAME']                  = str(request.json['SYNCAPI__USERNAME'])

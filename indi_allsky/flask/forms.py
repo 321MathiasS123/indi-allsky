@@ -2489,6 +2489,25 @@ def S3UPLOAD__TIMEOUT_validator(form, field):
         raise ValidationError('Timeout must be 1200 or less')
 
 
+def MQTTPUBLISH__CONNECT_TIMEOUT_validator(form, field):
+    if field.data < 1:
+        raise ValidationError('Timeout must be 1.0 or greater')
+
+    if field.data > 120:
+        raise ValidationError('Timeout must be 120 or less')
+
+
+def MQTTPUBLISH__RETRIES_validator(form, field):
+    if not isinstance(field.data, int):
+        raise ValidationError('Please enter valid number')
+
+    if field.data < 0:
+        raise ValidationError('Retries must be 0 or greater')
+
+    if field.data > 10:
+        raise ValidationError('Retries must be 10 or less')
+
+
 def SYNCAPI__TIMEOUT_validator(form, field):
     if field.data < 1:
         raise ValidationError('Timeout must be 1.0 or greater')
@@ -5057,6 +5076,8 @@ class IndiAllskyConfigForm(FlaskForm):
     MQTTPUBLISH__TLS                 = BooleanField('Use TLS')
     MQTTPUBLISH__CERT_BYPASS         = BooleanField('Disable Certificate Validation')
     MQTTPUBLISH__PUBLISH_IMAGE       = BooleanField('Enable Image Publishing')
+    MQTTPUBLISH__CONNECT_TIMEOUT     = FloatField('Connect Timeout', validators=[DataRequired(), MQTTPUBLISH__CONNECT_TIMEOUT_validator])
+    MQTTPUBLISH__RETRIES             = IntegerField('Connection Retries', validators=[MQTTPUBLISH__RETRIES_validator])
     SYNCAPI__ENABLE                  = BooleanField('Enable Sync API')
     SYNCAPI__BASEURL                 = StringField('URL', validators=[SYNCAPI__BASEURL_validator], render_kw={'autocomplete' : 'new-password'})  # prevent saving BASEURL as username
     SYNCAPI__USERNAME                = StringField('Username', validators=[SYNCAPI__USERNAME_validator], render_kw={'autocomplete' : 'new-password'})

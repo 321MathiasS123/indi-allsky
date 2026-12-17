@@ -585,6 +585,8 @@ class IndiAllSkyConfigBase(object):
             "TLS"                    : True,
             "CERT_BYPASS"            : True,
             "PUBLISH_IMAGE"          : True,
+            "CONNECT_TIMEOUT"        : 10.0,
+            "RETRIES"                : 2,
         },
         "ALLSKYMAP" : {
             "ENABLE"                 : False,
