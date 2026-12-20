@@ -286,6 +286,8 @@ def load_methods(filename, class_name, names, namespace):
 def test_worker_unwinds_and_aborts_before_disconnect_and_error_reporting():
     actions = []
     namespace = load_methods('capture.py', 'CaptureWorker', ['run'], {
+        'configure_worker_logging': Mock(), 'miscDb': Mock(),
+        'IndiAllSkyExposureUtils': Mock(), 'IndiAllSkyDateCalcs': Mock(),
         'signal': Mock(), 'CaptureTimeoutError': CaptureTimeoutError,
         'traceback': SimpleNamespace(format_exc=lambda: 'trace'),
     })

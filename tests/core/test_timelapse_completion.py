@@ -251,7 +251,7 @@ def test_record_media_keeps_failed_encoder_even_when_partial_file_exists(runtime
 
 
 def mqtt_client_type():
-    namespace = dict(Path=Path, io=io, socket=socket, ssl=ssl, time=time,
+    namespace = dict(Path=Path, io=io, socket=socket, ssl=ssl, time=time, logging=logging,
                      logger=logging.getLogger(__name__))
     namespace.update(runpy.run_path(str(ROOT / 'indi_allsky/filetransfer/exceptions.py')))
     namespace['GenericFileTransfer'] = runpy.run_path(
@@ -342,13 +342,11 @@ def test_event_through_real_paho_tcp_publish(runtime, protocol, publish_image):
 
 
 def test_existing_images_and_sensors_remain_retained(runtime, monkeypatch):
-    import paho.mqtt.publish
-
     publish = Mock()
-    monkeypatch.setattr(paho.mqtt.publish, 'multiple', publish)
     path = runtime.tmp_path / 'latest.jpg'
     path.write_bytes(b'unchanged image payload')
     client = mqtt_client_type()({})
+    monkeypatch.setattr(client, '_publish_multiple', publish)
     client.connect(transport='tcp', protocol='MQTTv311', hostname='localhost',
                    username='', password='', tls=False, cert_bypass=False)
     client.put(local_file=path, base_topic='indi-allsky', qos=0,

@@ -235,7 +235,11 @@ def test_renderer_exit_drops_unused_feedback_but_flushes_frame_queue(tmp_path):
             run = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'run')
             signal = SimpleNamespace(SIGHUP=1, SIGTERM=2, SIGINT=3, SIGALRM=4,
                                      signal=lambda *args: None)
-            namespace = {'signal': signal, 'traceback': traceback}
+            namespace = dict(signal=signal, traceback=traceback, configure_worker_logging=lambda: None,
+                             ImageProcessor=lambda config, *args: SimpleNamespace(config=config),
+                             exposure_module=SimpleNamespace(exposure_basic=lambda *args: None),
+                             miscDb=lambda *args: None, miscUpload=lambda *args: None,
+                             logger=SimpleNamespace(warning=lambda *args: None))
             exec(compile(ast.Module(body=[run], type_ignores=[]), source, 'exec'), namespace)
             def work():
                 # Far beyond pipe capacity, intentionally never consumed.
@@ -244,6 +248,8 @@ def test_renderer_exit_drops_unused_feedback_but_flushes_frame_queue(tmp_path):
                 for index in range(400):
                     frames.put((index, b'y' * 2048))
             worker = SimpleNamespace(
+                config={}, position_av=None, exposure_av=None, gain_av=None, binning_av=None,
+                sensors_temp_av=None, sensors_user_av=None, night_av=None, astro_av=None, upload_q=None,
                 highlight_feedback_q=feedback, error_q=Queue(), saferun=work,
                 sighup_handler_worker=lambda *args: None,
                 sigterm_handler_worker=lambda *args: None,

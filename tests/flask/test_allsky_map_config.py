@@ -112,7 +112,7 @@ def test_coordinates_survive_save_reload_and_ping(map_config_code, latitude, lon
         'ALLSKYMAP': {
             'ENABLE': True, 'API_URL': 'https://map.invalid', 'API_KEY': 'test-key',
             'CAMERA_NAME': 'Test', 'CAMERA_OWNER': '', 'WEBSITE_URL': '',
-            'UPLOAD_IMAGE': False, 'INTERVAL': 10,
+            'UPLOAD_IMAGE': False, 'ALLOW_RESEARCH': True, 'INTERVAL': 10,
             'MAP_LATITUDE': '50.2', 'MAP_LONGITUDE': '8.2',
         },
     }

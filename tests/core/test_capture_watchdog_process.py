@@ -18,6 +18,8 @@ def blocked_capture(deadline, reports, ignore_signal):
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'CaptureWorker')
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in ('run', 'frame_timeout_handler')]
     namespace = {'signal': signal, 'traceback': traceback, 'CaptureTimeoutError': CaptureTimeoutError}
+    namespace.update(configure_worker_logging=lambda: None, miscDb=lambda *a: None,
+                     IndiAllSkyExposureUtils=lambda *a: None, IndiAllSkyDateCalcs=lambda *a: None)
     exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), namespace)
 
     def capture():
@@ -29,6 +31,7 @@ def blocked_capture(deadline, reports, ignore_signal):
             time.sleep(60)  # no capture-loop checks, READY updates or frames
 
     worker = SimpleNamespace(
+        config={}, exposure_av=None, gain_av=None, binning_av=None, position_av=None,
         frame_deadline=deadline, saferun=capture,
         indiclient=SimpleNamespace(
             abortCcdExposure=lambda: reports.send(('abort', time.monotonic())),
