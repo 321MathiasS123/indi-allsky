@@ -864,6 +864,8 @@ def test_failed_capture_worker_hands_closing_jobs_to_the_renderer():
     producer.end_period(1, DAY.isoformat(), True, [{'task_id': 7}])
     errors = queue.Queue()
     Worker = methods('capture.py', 'CaptureWorker', ['run', '_releaseClosingPeriods'], {
+        'configure_worker_logging': lambda: None, 'miscDb': lambda *a: None,
+        'IndiAllSkyExposureUtils': lambda *a: None, 'IndiAllSkyDateCalcs': lambda *a: None,
         'signal': SimpleNamespace(signal=lambda *a: None, SIGHUP=1, SIGTERM=15, SIGINT=2, SIGALRM=14, SIGUSR1=10),
         'traceback': __import__('traceback'), 'logger': logging.getLogger('test'),
         'CaptureTimeoutError': type('CaptureTimeoutError', (TimeoutError,), {}),
@@ -872,6 +874,8 @@ def test_failed_capture_worker_hands_closing_jobs_to_the_renderer():
     worker.sighup_handler_worker = worker.sigterm_handler_worker = None
     worker.sigint_handler_worker = worker.sigalarm_handler_worker = None
     worker.frame_timeout_handler = None
+    worker.config = {}
+    worker.exposure_av = worker.gain_av = worker.binning_av = worker.position_av = None
     worker._period_queue = producer
     worker.error_q = errors
 

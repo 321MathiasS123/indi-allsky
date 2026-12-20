@@ -217,6 +217,9 @@ class HighlightMeterWorker(Process):
 
     def run(self):
         from .flask import create_app
+        from .worker_init import configure_worker_logging
+
+        configure_worker_logging()
 
         # Fork inherits the supervisor's handlers. Forced shutdown must really
         # terminate this child; normal reload drains via its queued stop marker.
