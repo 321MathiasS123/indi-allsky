@@ -24,7 +24,7 @@ def worker_source():
                   if isinstance(node, ast.ClassDef) and node.name == 'VideoWorker')
     worker.body = [node for node in worker.body if isinstance(node, ast.FunctionDef)
                    and (node.name in ('__init__', 'run') or node.name.endswith('_handler_worker'))]
-    return ast.unparse(worker)
+    return "def configure_worker_logging(): pass\n" + ast.unparse(worker)
 
 
 @pytest.fixture
