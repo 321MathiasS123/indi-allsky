@@ -183,7 +183,7 @@ def controller(name='exposure_basic', source=None):
     u.GAIN_MIN_DAY = u.GAIN_MAX_DAY = minimum
     u.GAIN_MIN_NIGHT = u.GAIN_MIN_MOONMODE = maximum if name == 'exposure_basic' else minimum
     u.GAIN_MAX_NIGHT = u.GAIN_MAX_MOONMODE = maximum
-    u.BINNING_DAY = u.BINNING_NIGHT = u.BINNING_MOONMODE = 1
+    u.BINNING_NEXT = u.BINNING_DAY = u.BINNING_NIGHT = u.BINNING_MOONMODE = 1
     u.EXPOSURE_NEXT, u.GAIN_NEXT = 1, minimum
     return obj, t
 
@@ -196,6 +196,16 @@ def test_moving_target_cannot_remain_locked_on_old_brightness():
     t.apply(-9)
     obj.compare_exposure(50, 1, 0)
     assert obj._expUtils.EXPOSURE_NEXT > 1
+    assert not obj.target_adu_found
+
+
+def test_moving_gain_does_not_cancel_in_band_target_correction():
+    obj, t = controller()
+    obj.compare_exposure(75, 1, 50)
+    t.apply(-9.1)
+    obj.compare_exposure(75, 1, 50)
+    assert obj._expUtils.GAIN_NEXT == pytest.approx(obj.gain_min, abs=.001)
+    assert obj._expUtils.EXPOSURE_NEXT == pytest.approx(t.config['TARGET_ADU'] / 75, abs=.00001)
     assert not obj.target_adu_found
 
 

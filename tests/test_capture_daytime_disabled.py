@@ -90,6 +90,9 @@ def _make_worker(monkeypatch, config, states):
     worker._expUtils = SimpleNamespace(
         EXPOSURE_CURRENT=1.0,
         EXPOSURE_NEXT=1.0,
+        GAIN_MIN_NIGHT=0,
+        GAIN_MAX_NIGHT=100,
+        BINNING_NIGHT=1,
         GAIN_NEXT=0,
         BINNING_NEXT=1,
     )
