@@ -33,6 +33,7 @@ def _make_worker(monkeypatch, config, states):
 
     worker = object.__new__(capture.CaptureWorker)
     worker.config = config
+    worker._gain_info = {}
     worker.capture_q = queue.Queue()
     worker.night_av = Array('i', [0, 0])
     worker.night = states[0][0]
@@ -92,6 +93,9 @@ def _make_worker(monkeypatch, config, states):
     worker._expUtils = SimpleNamespace(
         EXPOSURE_CURRENT=1.0,
         EXPOSURE_NEXT=1.0,
+        GAIN_MIN_NIGHT=0,
+        GAIN_MAX_NIGHT=100,
+        BINNING_NIGHT=1,
         GAIN_NEXT=0,
         BINNING_NEXT=1,
     )

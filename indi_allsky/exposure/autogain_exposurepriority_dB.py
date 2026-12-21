@@ -24,10 +24,18 @@ class IndiAllSky_Exposure_AutoGain_ExposurePriority_dB_Base(IndiAllSky_Exposure_
 
     @property
     def gain_min(self):
+        if self.night_av[constants.NIGHT_NIGHT] and self.night_av[constants.NIGHT_MOONMODE]:
+            # moon mode
+            return self.effective_gain_limits(self._expUtils.GAIN_MIN_MOONMODE, self._expUtils.GAIN_MAX_MOONMODE)[0]
+
         return self.effective_gain_limits(self._expUtils.GAIN_MIN_NIGHT, self._expUtils.GAIN_MAX_NIGHT)[0]
 
     @property
     def gain_max(self):
+        if self.night_av[constants.NIGHT_NIGHT] and self.night_av[constants.NIGHT_MOONMODE]:
+            # moon mode
+            return self.effective_gain_limits(self._expUtils.GAIN_MIN_MOONMODE, self._expUtils.GAIN_MAX_MOONMODE)[1]
+
         return self.effective_gain_limits(self._expUtils.GAIN_MIN_NIGHT, self._expUtils.GAIN_MAX_NIGHT)[1]
 
 

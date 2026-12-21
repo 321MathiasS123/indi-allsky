@@ -30,6 +30,7 @@ class IndiAllSky_Exposure_Base(object):
         self._target_adu_found = False
         self._current_adu_target = 0
         self.hist_adu = []
+        self._last_mode = None
         # Populated from camera metadata only for discrete ISO switch controls.
         self.gain_values = []
         self.gain_quantum = 0.0
@@ -54,6 +55,16 @@ class IndiAllSky_Exposure_Base(object):
         return self._current_adu_target
 
 
+    def _expected_binning(self):
+        if self.night_av[constants.NIGHT_NIGHT]:
+            if self.night_av[constants.NIGHT_MOONMODE]:
+                return self._expUtils.BINNING_MOONMODE
+            else:
+                return self._expUtils.BINNING_NIGHT
+        else:
+            return self._expUtils.BINNING_DAY
+
+
     def compare_exposure(self, adu, exposure, gain):
         self.reset_highlights()
         self.highlight_output.reset()
@@ -62,6 +73,16 @@ class IndiAllSky_Exposure_Base(object):
             # ensure we do not divide by zero
             logger.warning('Zero average, setting a default of 0.1')
             adu = 0.1
+
+
+        current_mode = (bool(self.night_av[constants.NIGHT_NIGHT]), bool(self.night_av[constants.NIGHT_MOONMODE]))
+        if self._last_mode is None:
+            self._last_mode = current_mode
+        elif current_mode != self._last_mode:
+            logger.warning('Operating mode changed (%s -> %s), resetting target ADU state', self._last_mode, current_mode)
+            self._last_mode = current_mode
+            self.target_adu_found = False
+            self.hist_adu = []
 
 
         if self.night_av[constants.NIGHT_NIGHT]:
@@ -100,6 +121,7 @@ class IndiAllSky_Exposure_Base(object):
             previous_target = getattr(self, '_twilight_target', None)
             tracking = getattr(self, '_twilight_tracking', None)
             self._twilight_tracking = None
+            self._twilight_target = target_adu
             if previous_target != target_adu:
                 # Samples collected for a different target cannot establish a lock.
                 self.target_adu_found = False
@@ -114,11 +136,13 @@ class IndiAllSky_Exposure_Base(object):
                     base = tracking[2] if tracking and tracking[:2] == (exposure, gain) else exposure
                     self.recalculate_exposure(exposure, gain, previous_target * exposure / base, target_adu,
                                               target_adu, target_adu, 1.0)
+                    # A second calculation with the old gain would undo the correction.
+                    if not self.gain_min <= gain <= self.gain_max:
+                        return adu, 0.0
                     ideal = base * target_adu / previous_target
                     if self.exposure_min <= ideal <= self.exposure_max and self._expUtils.GAIN_NEXT == gain:
                         # Retain requested exposure, gain, and the unrounded ideal.
                         self._twilight_tracking = (self._expUtils.EXPOSURE_NEXT, gain, ideal)
-            self._twilight_target = target_adu
 
 
         if not self.target_adu_found:
@@ -156,8 +180,12 @@ class IndiAllSky_Exposure_Base(object):
     def recalculate_exposure(self, current_exposure, current_gain, adu, target_adu, target_adu_min, target_adu_max, exp_scale_factor):
         # There might be a race condition here if there is a day/night change but self.target_adu_found == True
 
+        expected_binning = self._expected_binning()
+        gain_out_of_bounds = current_gain < self.gain_min or current_gain > self.gain_max
+        binning_mismatch = self._expUtils.BINNING_NEXT != expected_binning
+
         # Until we reach a good starting point, do not calculate a moving average
-        if adu <= target_adu_max and adu >= target_adu_min:
+        if adu <= target_adu_max and adu >= target_adu_min and not gain_out_of_bounds and not binning_mismatch:
             logger.warning('Found target value for exposure')
             self._current_adu_target = copy.copy(adu)
             self.target_adu_found = True
@@ -695,13 +723,7 @@ class IndiAllSky_Exposure_Base(object):
             gain_delta = next_gain - current_gain
 
         # Binning
-        if self.night_av[constants.NIGHT_NIGHT]:
-            if self.night_av[constants.NIGHT_MOONMODE]:
-                next_binning = self._expUtils.BINNING_MOONMODE
-            else:
-                next_binning = self._expUtils.BINNING_NIGHT
-        else:
-            next_binning = self._expUtils.BINNING_DAY
+        next_binning = self._expected_binning()
 
 
         ### Check for exposure flapping

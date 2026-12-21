@@ -31,7 +31,7 @@ from .utils import IndiAllSkyExposureUtils
 from .capture_state import CameraCapabilities
 from .capture_state import build_effective_capture_state
 from .capture_control import drain_worker_control_queue
-from .gain import quantize_gain
+from .gain import gain_limits, quantize_gain
 
 from .flask.models import TaskQueueQueue
 from .flask.models import TaskQueueState
@@ -1621,8 +1621,8 @@ class CaptureWorker(Process):
 
 
         # Seed pending/current with the same command the camera will receive.
-        gain_info = ccd_info.get('GAIN_INFO', {})
-        ccd_gain_default = quantize_gain(ccd_gain_default, gain_info.get('quantum', 0.0), gain_info.get('values', []))
+        self._gain_info = ccd_info.get('GAIN_INFO', {})
+        ccd_gain_default = quantize_gain(ccd_gain_default, self._gain_info.get('quantum', 0.0), self._gain_info.get('values', []))
         self._expUtils.GAIN_CURRENT = ccd_gain_default
         self._expUtils.GAIN_NEXT = ccd_gain_default
 
@@ -2178,6 +2178,41 @@ class CaptureWorker(Process):
         with self.night_av.get_lock():
             self.night_av[constants.NIGHT_NIGHT] = int(self.night)
             self.night_av[constants.NIGHT_MOONMODE] = int(self.moonmode)
+
+        # Ensure next gain and binning respect the active mode limits immediately
+        if self.night:
+            if self.moonmode:
+                gain_min = self._expUtils.GAIN_MIN_MOONMODE
+                gain_max = self._expUtils.GAIN_MAX_MOONMODE
+                binning_next = self._expUtils.BINNING_MOONMODE
+            else:
+                gain_min = self._expUtils.GAIN_MIN_NIGHT
+                gain_max = self._expUtils.GAIN_MAX_NIGHT
+                binning_next = self._expUtils.BINNING_NIGHT
+        else:
+            gain_min = self._expUtils.GAIN_MIN_DAY
+            gain_max = self._expUtils.GAIN_MAX_DAY
+            binning_next = self._expUtils.BINNING_DAY
+
+        # Fixed gain follows the Sun across the mode boundary. Binning still switches immediately.
+        transition = self.config.get('TWILIGHT_TRANSITION', {})
+        if (transition.get('ENABLE') and
+                self.config.get('CCD_CONFIG', {}).get('EXPOSURE_CLASSNAME', 'exposure_basic') == 'exposure_basic'):
+            weight = night_weight(self.astro_av[constants.ASTRO_SUN_ALT], day_altitude(self.config), transition.get('NIGHT_ALT', -12.0))
+            night_gain = self._expUtils.GAIN_MAX_MOONMODE if self.moonmode else self._expUtils.GAIN_MAX_NIGHT
+            gain_min = gain_max = interpolate(self._expUtils.GAIN_MAX_DAY, night_gain, weight)
+
+        gain_min, gain_max = gain_limits(gain_min, gain_max, self._gain_info.get('quantum', 0.0), self._gain_info.get('values', []))
+        if self._expUtils.GAIN_NEXT < gain_min:
+            logger.info('Clamping next gain from %0.3f to %0.3f for new mode', self._expUtils.GAIN_NEXT, gain_min)
+            self._expUtils.GAIN_NEXT = gain_min
+        elif self._expUtils.GAIN_NEXT > gain_max:
+            logger.info('Clamping next gain from %0.3f to %0.3f for new mode', self._expUtils.GAIN_NEXT, gain_max)
+            self._expUtils.GAIN_NEXT = gain_max
+
+        if self._expUtils.BINNING_NEXT != binning_next:
+            logger.info('Updating next binning from %d to %d for new mode', self._expUtils.BINNING_NEXT, binning_next)
+            self._expUtils.BINNING_NEXT = binning_next
 
 
     def detectNight(self):
