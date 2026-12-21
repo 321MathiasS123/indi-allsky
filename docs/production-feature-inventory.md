@@ -1,6 +1,6 @@
 # Production feature inventory and upstream status
 
-Last functional review: **20 December 2026, Europe/Berlin**.
+Last functional review: **21 December 2026, Europe/Berlin**.
 
 The revisions and counts below describe the last reviewed functional snapshot. Later documentation-only commits do not change that baseline. Update this inventory when production functionality or upstream status changes, following the maintenance instructions at the end.
 
@@ -12,22 +12,22 @@ Production contains substantial changes to calibration, exposure control, image 
 
 | Reference | Revision | Meaning |
 | --- | --- | --- |
-| Audited production code | `40b407b631217d9d9c8a70af893f51372c2dd9c0` | Functional snapshot after the 20 December sync |
-| Audited upstream main | `9ad6a3c41b9ee839034d6847fa9a7db2af60ea76` | Upstream revision checked at the last review |
-| Last upstream main included in audited production | `9cbc74e209c8069650447f5d9f3aa8723632b7fe` | Also the merge base of both reviewed revisions |
+| Audited production code | `86f815ffc65eaab27f10fc56a6c381c5da043741` | Functional snapshot after the 21 December sync |
+| Audited upstream main | `d74451c1b20c4a82cad9499f39dde6eec0eb9d42` | Upstream revision checked at the last review |
+| Last upstream main included in audited production | `d74451c1b20c4a82cad9499f39dde6eec0eb9d42` | Also the merge base of both reviewed revisions |
 | Starting parent of first production-specific integration | `254379ebd3c34c6f4f6b272ffbd4afa91aa0f05a` | Upstream revision from 19 August |
 
 The earliest surviving production-specific first-parent commit is [`1a90697c`](https://github.com/321MathiasS123/indi-allsky/commit/1a90697cbf8206c2e3e931f0d39ba479abd4fc65), dated **22 August 2026**, integrating the mini-timelapse overhaul. Dark automation followed the same day. Git does not permanently record a branch creation event, so this is the practical beginning of the production history. Some integrated development began earlier.
 
-At the last functional review, production had **521 commits outside upstream main**, including 282 non-merge commits. The history includes merges, squashes, duplicate cherry-picks, reversions and later upstream equivalents. The two trees differed in 229 files, including tests and generated assets. Of these, three reflect the later upstream sensor change. Production differs from the shared merge base in 226 files.
+At the last functional review, production had **540 commits outside upstream main**, including 285 non-merge commits. The history includes merges, squashes, duplicate cherry-picks, reversions and later upstream equivalents. The two trees differed in 228 files, including tests and generated assets.
 
-Production includes the 34 commits through `9cbc74e2` on origin/main. The audited upstream branch has one additional change, [TSL2591 twilight sensitivity #3346](https://github.com/aaronwmorris/indi-allsky/pull/3346). The December syncs include the unattended INDI build notice fix, OpenCV automatic white balance, authentication updates, worker startup and queue changes, and revised SyncAPI guidance.
+Production includes all upstream changes through `d74451c1`, including [TSL2591 twilight sensitivity #3346](https://github.com/aaronwmorris/indi-allsky/pull/3346). The December syncs include the unattended INDI build notice fix, OpenCV automatic white balance, authentication updates, worker startup and queue changes, and revised SyncAPI guidance.
 
 “Still custom” below means a functional difference remains in the checked production tree. “Upstream” means the functionality is in the checked upstream main; it does not imply availability in older releases. Defaults refer to source defaults. This inventory does not establish the revision or enabled settings currently running on the camera.
 
 ## Feature status at a glance
 
-| Functionality | Status on 20 December | Main consequence |
+| Functionality | Status on 21 December | Main consequence |
 | --- | --- | --- |
 | Guided dark-library builder and management | Still custom; [#3112 open](https://github.com/aaronwmorris/indi-allsky/pull/3112) | Different calibration creation, coverage, maintenance and capture workflow |
 | Closest-temperature dark and BPM selection | Still custom | Different calibration masters can be chosen for the same light frame |
@@ -35,6 +35,7 @@ Production includes the 34 commits through `9cbc74e2` on origin/main. The audite
 | Fixed or exposure-matched dark cooldown | Still custom | Different dark capture timing and sensor temperature history |
 | Highlight protection and compensated rendering | Still custom | Exposure, gain, clipping, shadows and gamma |
 | Twilight prediction and output feedback | Still custom | Different dawn and dusk exposure response |
+| Mode changes and exposure-priority auto-gain | Upstream [#3435](https://github.com/aaronwmorris/indi-allsky/pull/3435) and [#3438](https://github.com/aaronwmorris/indi-allsky/pull/3438) | Gain limits, binning changes, target reset and Moon-mode gain selection are shared |
 | Bounded Moon exception and Moon-night control | Still custom | Different Moon-night clipping, exposure and gain |
 | Smooth day/night transition | Still custom | Capture settings and rendering vary continuously through twilight |
 | Star-aware denoise and sensor-defect repair | Still custom | Different noise, detail, star and hot/cold-pixel appearance |
@@ -57,7 +58,7 @@ Production includes the 34 commits through `9cbc74e2` on origin/main. The audite
 | Mini-timelapse overhaul, bitrate and preview improvements | Upstream | Shared functionality on sufficiently recent versions |
 | Loop playback improvements | Upstream | Shared buffering, cancellation and navigation |
 | VirtualSky tilt, pointing and optional lens calibration | Upstream, with custom mirroring extensions remaining | Base solver is shared; full local behavior is not identical |
-| ASI676MC purple handling and later calibration recovery | Upstream | Implementation and ASI documentation have no current residual |
+| ASI676MC purple handling and later calibration recovery | Upstream | Calibration uses the writable parent of the migration folder when available. Cleanup no longer creates a missing storage folder. |
 | Gamma, MTF cache and daytime white-balance fixes | Upstream, with other rendering changes remaining | Individual fixes are shared; the whole pipeline still differs |
 | Cardinal angle normalization, map coordinates and notification fixes | Upstream | Production also applies VirtualSky flips to cardinal labels drawn into images |
 | Unattended INDI build notice | Upstream through [#3306](https://github.com/aaronwmorris/indi-allsky/pull/3306) | Preset builds skip the migration notice |
@@ -81,6 +82,8 @@ The builder:
 - Validates the current camera, configuration, capabilities and temperature source before capture. Changed assumptions require reviewing the plan again.
 - Learns actual received FITS dimensions for binning, preserving those learned dimensions across reconnects.
 - Supports average stacking and sigma clipping for RAW input. RGB inputs use the supported average workflow, with validation of incompatible profile settings.
+
+The custom [Debian install manifest](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/debian/indi-allsky.install) ships `darks_automation.py` in `/usr/share/indi-allsky/` so packaged installations can launch the managed run.
 
 The camera must be covered. The managed run coordinates with normal capture, pauses it at the appropriate boundary, reports progress and cancellation, and restores the prior lifecycle state after completion or failure.
 
@@ -115,7 +118,7 @@ Thus **the same light frame and the same library can select different darks or B
 
 The builder’s configurable temperature tolerance is a coverage/recommendation preference; it is **not** a strict maximum-distance limit in the runtime calibration query.
 
-Source: [processing.py calibration selection](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/processing.py).
+Source: [processing.py calibration selection](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/processing.py).
 
 ### Cooldown between dark source frames
 
@@ -150,7 +153,7 @@ Master protection, rendered-output protection and fringe reduction have separate
 
 **Why this matters:** both acquisition and final appearance differ. A comparison of washed-out highlights, exposure oscillation, brightness, gamma or shadow noise may be influenced by local code. Compensation does not restore detail already lost through sensor clipping.
 
-Sources: [highlight control](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/highlight.py), [metering](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/highlight_meter.py), [exposure controller](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/exposure/exposureBase.py).
+Sources: [highlight control](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/highlight.py), [metering](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/highlight_meter.py), [exposure controller](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/exposure/exposureBase.py).
 
 ### Twilight highlight prediction
 
@@ -172,6 +175,8 @@ Sources: [twilight highlight policy](https://github.com/321MathiasS123/indi-alls
 
 **Added 25–26 October. Still custom.**
 
+Upstream exposure-priority auto-gain now uses the Moon-mode gain range on Moon-lit nights when Moon mode is active. Production also rounds limits to gain steps supported by the camera. The clipping exception and exposure preference below remain custom.
+
 Within master highlight protection, the Moon exception defaults enabled. It projects the captured Moon using the saved lens/VirtualSky geometry and exempts only a bounded, phase-dependent disk and halo. Invalid geometry or a below-horizon Moon retains ordinary protection.
 
 At astronomical night, after measured Moon clipping establishes the policy, supported gain models can prefer longer shutter and lower gain while retaining the compensated shadow floor. Unsupported gain policies keep their ordinary behavior.
@@ -191,6 +196,8 @@ The feature blends supported settings along a smooth curve driven by the Sun’s
 It ramps target brightness, minimum exposure, fixed gain in the basic strategy, cadence, white balance, gamma, saturation and sharpening. Automatic white balance, stretching, grayscale and contrast contributions fade on the same captured frame. Different capture times are not blended together.
 
 Each filter runs at most once. Denoise algorithms and strengths still use the nearer endpoint, with the exact midpoint choosing day. MTF green-removal can fade between its enabled setting and neutral MTF when the other endpoint is disabled. Other discrete algorithm combinations retain a switch.
+
+On a mode change, capture applies the selected binning and gain limits immediately and the exposure controller resets its brightness history. With the smooth transition enabled, basic exposure keeps the interpolated fixed gain across that boundary. A change in gain and brightness target on the same frame preserves the exposure correction.
 
 Partial summer nights receive only the blend corresponding to the Sun’s actual altitude. Operational day/night grouping, cooling, binning and file-period boundaries remain discrete. The FITS viewer and processing preview retain their explicitly selected fixed profile.
 
@@ -236,7 +243,7 @@ With separate day colour settings and increased saturation, the daytime saturati
 
 **Why this matters:** disabling highlight protection, smooth transitions and star-aware denoise still does not guarantee upstream-equivalent pixels. Banding, gradients, white balance, gamma, saturation and green-removal comparisons need an actual upstream render.
 
-Sources: [image pipeline](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/image.py), [processing functions](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/processing.py), [SCNR](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/scnr.py).
+Sources: [image pipeline](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/image.py), [processing functions](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/processing.py), [SCNR](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/scnr.py).
 
 ## Capture lifecycle and performance
 
@@ -250,7 +257,7 @@ Feedback is tied to its source capture, checked against camera/mode/profile and 
 
 **Why this matters:** exposure response under rendering or video load differs from upstream, even when the displayed image visibly lags.
 
-Sources: [metering worker](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/highlight_meter.py), [backlog tracking](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/render_backlog.py).
+Sources: [metering worker](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/highlight_meter.py), [backlog tracking](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/render_backlog.py).
 
 ### Capture periods and orderly shutdown
 
@@ -266,7 +273,7 @@ The service unit and unattended upgrade workflow were updated so this stop/drain
 
 **Why this matters:** last-frame inclusion, date grouping, timelapse completeness, restart and shutdown behavior can differ from stock.
 
-Sources: [capture periods](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/capture_period.py), [supervisor shutdown](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/allsky.py).
+Sources: [capture periods](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/capture_period.py), [supervisor shutdown](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/allsky.py).
 
 ### Capture watchdog
 
@@ -294,7 +301,7 @@ Both trees use [child-process initialization #3365](https://github.com/aaronwmor
 
 **Why this matters:** generation speed, system load and camera responsiveness during video creation are not representative of unmodified upstream scheduling.
 
-Sources: [video worker](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/video.py), [timelapse processing](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/timelapse.py).
+Sources: [video worker](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/video.py), [timelapse processing](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/timelapse.py).
 
 ### Background compressed FITS saving
 
@@ -306,7 +313,7 @@ A worker restart preserves pending FITS snapshots. The replacement worker resume
 
 **Why this matters:** rendering latency and the time at which a FITS appears can differ, while the selected save point and image values are preserved.
 
-Sources: [FITS saving](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/fits_save.py), [retry handling](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/video.py).
+Sources: [FITS saving](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/fits_save.py), [retry handling](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/video.py).
 
 ## Synchronization and integrations
 
@@ -332,7 +339,7 @@ Source defaults: Live mode; schedule off; checks every ten minutes; no startup d
 
 **Why this matters:** archive behavior is installation-specific, and some hardening also changes the shared Live sender/receiver paths. This installation is not a stock SyncAPI reference.
 
-Sources: [Archive guide](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/docs/wiki/SyncAPI-Archive.md), [transfer implementation](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/syncapi_sync.py), [scheduler](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/syncapi_schedule.py), [receiver](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/flask/syncapi_views.py), [paced uploads](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/filetransfer/requests_syncapi_v1.py), [PR #3267](https://github.com/aaronwmorris/indi-allsky/pull/3267).
+Sources: [Archive guide](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/docs/wiki/SyncAPI-Archive.md), [transfer implementation](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/syncapi_sync.py), [scheduler](https://github.com/321MathiasS123/indi-allsky/blob/29ff82407661493fb0ffd467d8d178565cb13aed/indi_allsky/syncapi_schedule.py), [receiver](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/flask/syncapi_views.py), [paced uploads](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/filetransfer/requests_syncapi_v1.py), [PR #3267](https://github.com/aaronwmorris/indi-allsky/pull/3267).
 
 ### MQTT publish timeout and retries
 
@@ -340,7 +347,7 @@ Sources: [Archive guide](https://github.com/321MathiasS123/indi-allsky/blob/40b4
 
 The MQTT uploader defaults to a 10-second connection timeout and two retries. The settings accept 1–120 seconds and 0–10 retries. After a temporary connection failure, the default delays are two seconds and then four seconds. Certificate verification and authentication failures stop the attempt immediately.
 
-Sources: [MQTT publisher](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/filetransfer/paho_mqtt.py), [uploader settings](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/uploader.py).
+Sources: [MQTT publisher](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/filetransfer/paho_mqtt.py), [uploader settings](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/uploader.py).
 
 ### Automatic timelapse completion events
 
@@ -370,7 +377,7 @@ The last successful preview is retained per camera for 24 hours, restored in a f
 
 **Why this matters:** this export interface is custom; the source images also retain any other production rendering differences.
 
-Sources: [custom keogram implementation](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/customKeogram.py), [generation errors](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/video.py).
+Sources: [custom keogram implementation](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/customKeogram.py), [generation errors](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/video.py).
 
 ### Gallery panorama switch
 
@@ -382,7 +389,7 @@ Image, Download, Loop and Mini-Timelapse actions follow the displayed source. Ex
 
 This replaced the initial separate panorama link. It changes navigation and presentation, not panorama generation or pixels.
 
-Sources: [gallery template](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/flask/templates/gallery.html), [PR #3225](https://github.com/aaronwmorris/indi-allsky/pull/3225), [panorama matching](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/flask/forms.py).
+Sources: [gallery template](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/flask/templates/gallery.html), [PR #3225](https://github.com/aaronwmorris/indi-allsky/pull/3225), [panorama matching](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/flask/forms.py).
 
 ### VirtualSky mirroring and planet behavior
 
@@ -399,7 +406,7 @@ The original tilt, pointing recovery and lens-calibration work is now upstream. 
 
 The overlay controls alone do not mirror the camera image. Optional catalogue denoise assistance and Moon geometry can consume related alignment information.
 
-Sources: [VirtualSky renderer](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/flask/static/virtualsky/virtualsky.js), [mirror-aware solver](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/lens_solver/solver.py), [PR #3201](https://github.com/aaronwmorris/indi-allsky/pull/3201), [cardinal labels](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/overlay/cardinalDirsLabel.py).
+Sources: [VirtualSky renderer](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/flask/static/virtualsky/virtualsky.js), [mirror-aware solver](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/lens_solver/solver.py), [PR #3201](https://github.com/aaronwmorris/indi-allsky/pull/3201), [cardinal labels](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/overlay/cardinalDirsLabel.py).
 
 ### Latest capture-health warnings
 
@@ -409,7 +416,7 @@ The normal Latest pages add warnings for unexpected worker death, stale successf
 
 Freshness uses actual output timing or a recent database image, with thresholds based on exposure/cadence and bounded health polling even during long exposures. The feature does not itself establish the root cause of a warning or change image pixels.
 
-Sources: [capture health](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/capture_health.py), [current day or night mode](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/flask/views.py).
+Sources: [capture health](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/capture_health.py), [current day or night mode](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/flask/views.py).
 
 ### DST freshness and VirtualSky time correction
 
@@ -431,7 +438,7 @@ A small CSS sizing change prevents the chart/container resize feedback observed 
 
 Production also excludes local test environments, scratch directories and development dependencies from Docker build context. These are build-hygiene changes.
 
-Source: [chart template](https://github.com/321MathiasS123/indi-allsky/blob/40b407b631217d9d9c8a70af893f51372c2dd9c0/indi_allsky/flask/templates/chart.html), [PR #3298](https://github.com/aaronwmorris/indi-allsky/pull/3298).
+Source: [chart template](https://github.com/321MathiasS123/indi-allsky/blob/86f815ffc65eaab27f10fc56a6c381c5da043741/indi_allsky/flask/templates/chart.html), [PR #3298](https://github.com/aaronwmorris/indi-allsky/pull/3298).
 
 ## Contributions now in upstream main
 
@@ -515,6 +522,8 @@ These are production integration dates, grouping repeated refinements into funct
 | 17 December | Configurable MQTT connection timeout and retries | Custom |
 | 19 December | Merged upstream web security, automatic white balance, setup and SyncAPI documentation changes | Shared upstream |
 | 20 December | Integrated chart sizing, worker and queue changes, capture safeguards, SyncAPI permissions and per-file notifications | Chart sizing now shared. FITS recovery, archive lookups and MQTT batch outcomes remain custom. |
+| 20 December | Added the dark automation launcher to the Debian package | Custom |
+| 21 December | Integrated TSL2591 twilight sensitivity, exposure mode limits, Moon-mode gain, calibration storage [#3441](https://github.com/aaronwmorris/indi-allsky/pull/3441), stale package removal [#3440](https://github.com/aaronwmorris/indi-allsky/pull/3440) and dependency updates [#3430](https://github.com/aaronwmorris/indi-allsky/pull/3430) | Shared. Smooth gain transitions, camera gain rounding and highlight control remain custom. |
 
 ## Experiments and changes that are not current production features
 
@@ -544,9 +553,9 @@ Retained feature branches are not a reliable substitute for checking the product
 | --- | --- |
 | Calibration, colour cast or fixed-pattern noise | Selected dark/BPM IDs, gain/exposure/temperature, active sets and production’s nearest-temperature policy |
 | Banding, gamma, white balance, saturation or SCNR | Higher-precision pipeline and daytime saturation shoulder, even with optional features off |
-| Clipping, auto exposure, sunrise/sunset or Moon-night brightness | Highlight master/output/twilight/Moon settings, fresh metering and actual command history |
+| Clipping, auto exposure, sunrise/sunset or Moon-night brightness | Active profile and Moon gain limits, camera gain steps, highlight settings, fresh metering and actual command history |
 | Hot/cold pixels, faint stars, trails or noise reduction | Star-aware algorithm, strength, catalogue/BPM switches and live temporal history |
-| Day/night jumps and timelapse flicker | Smooth-transition endpoints, capture midpoint, effective gain/target/profile and discrete settings |
+| Day/night jumps and timelapse flicker | Smooth-transition endpoints, capture midpoint, effective gain and target, mode changes, binning and brightness history reset |
 | Camera stalls, restart or missing final frames | Check for #3374, then compare the actual-frame watchdog, timeout, period drain and worker recovery |
 | Load-dependent faults | CPU budget/priority, compressed FITS background saving and backlog/spool pressure |
 | SyncAPI transfers | Live versus Archive mode, receiver revision, camera permissions, upload duration, lookup and retry behavior |
@@ -580,4 +589,4 @@ Update this document whenever production gains, changes, removes or reverts func
 4. Update the status table, affected descriptions, functionality timeline and issue-reproduction guidance. Preserve introduction and upstream merge dates. Record removals and separate experiments without presenting them as active production features.
 5. Refresh the review date, revisions, snapshot counts and affected source links for functional reviews. Use immutable GitHub links for implementation evidence and Europe/Berlin dates for upstream merge timestamps. Keep source defaults distinct from verified live settings and deployment provenance.
 
-The [custom production delta](https://github.com/321MathiasS123/indi-allsky/compare/9cbc74e209c8069650447f5d9f3aa8723632b7fe...40b407b631217d9d9c8a70af893f51372c2dd9c0) compares the shared merge base with the reviewed production code. It excludes the later upstream sensor change. Source links point to the implementation used for each feature review.
+The [custom production delta](https://github.com/321MathiasS123/indi-allsky/compare/d74451c1b20c4a82cad9499f39dde6eec0eb9d42...86f815ffc65eaab27f10fc56a6c381c5da043741) compares the shared merge base with the reviewed production code. Source links point to the implementation used for each feature review.
