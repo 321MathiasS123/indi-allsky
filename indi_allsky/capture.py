@@ -27,7 +27,7 @@ from . import camera as camera_module
 
 from .utils import IndiAllSkyDateCalcs
 from .utils import IndiAllSkyExposureUtils
-from .gain import quantize_gain
+from .gain import gain_limits, quantize_gain
 
 from .flask.models import TaskQueueQueue
 from .flask.models import TaskQueueState
@@ -1582,8 +1582,8 @@ class CaptureWorker(Process):
 
 
         # Seed pending/current with the same command the camera will receive.
-        gain_info = ccd_info.get('GAIN_INFO', {})
-        ccd_gain_default = quantize_gain(ccd_gain_default, gain_info.get('quantum', 0.0), gain_info.get('values', []))
+        self._gain_info = ccd_info.get('GAIN_INFO', {})
+        ccd_gain_default = quantize_gain(ccd_gain_default, self._gain_info.get('quantum', 0.0), self._gain_info.get('values', []))
         self._expUtils.GAIN_CURRENT = ccd_gain_default
         self._expUtils.GAIN_NEXT = ccd_gain_default
 
@@ -2134,6 +2134,33 @@ class CaptureWorker(Process):
         with self.night_av.get_lock():
             self.night_av[constants.NIGHT_NIGHT] = int(self.night)
             self.night_av[constants.NIGHT_MOONMODE] = int(self.moonmode)
+
+        # Ensure next gain and binning respect the active mode limits immediately
+        if self.night:
+            if self.moonmode:
+                gain_min = self._expUtils.GAIN_MIN_MOONMODE
+                gain_max = self._expUtils.GAIN_MAX_MOONMODE
+                binning_next = self._expUtils.BINNING_MOONMODE
+            else:
+                gain_min = self._expUtils.GAIN_MIN_NIGHT
+                gain_max = self._expUtils.GAIN_MAX_NIGHT
+                binning_next = self._expUtils.BINNING_NIGHT
+        else:
+            gain_min = self._expUtils.GAIN_MIN_DAY
+            gain_max = self._expUtils.GAIN_MAX_DAY
+            binning_next = self._expUtils.BINNING_DAY
+
+        gain_min, gain_max = gain_limits(gain_min, gain_max, self._gain_info.get('quantum', 0.0), self._gain_info.get('values', []))
+        if self._expUtils.GAIN_NEXT < gain_min:
+            logger.info('Clamping next gain from %0.3f to %0.3f for new mode', self._expUtils.GAIN_NEXT, gain_min)
+            self._expUtils.GAIN_NEXT = gain_min
+        elif self._expUtils.GAIN_NEXT > gain_max:
+            logger.info('Clamping next gain from %0.3f to %0.3f for new mode', self._expUtils.GAIN_NEXT, gain_max)
+            self._expUtils.GAIN_NEXT = gain_max
+
+        if self._expUtils.BINNING_NEXT != binning_next:
+            logger.info('Updating next binning from %d to %d for new mode', self._expUtils.BINNING_NEXT, binning_next)
+            self._expUtils.BINNING_NEXT = binning_next
 
 
     def detectNight(self):
