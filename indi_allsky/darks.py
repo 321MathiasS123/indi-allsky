@@ -1365,7 +1365,6 @@ class IndiAllSkyDarks(object):
                 stacking_class,
                 progress_offset=completed_offset,
                 progress_total=total_master_sets,
-                publish_complete=False,
             )
             group['width'] = self.automation_manifest.get('width')
             group['height'] = self.automation_manifest.get('height')
@@ -1727,7 +1726,6 @@ class IndiAllSkyDarks(object):
             stacking_class,
             progress_offset=0,
             progress_total=None,
-            publish_complete=True,
     ):
         if not self.gain_list:
             raise ValueError('Targeted dark capture requires an explicit gain list')
@@ -1784,8 +1782,6 @@ class IndiAllSkyDarks(object):
         self._progress_current_exposure = None
         self._progress_current_binning = None
         self._progress_current_temperature = None
-        if publish_complete:
-            self._publish_progress('complete', 'Dark capture complete.')
 
 
     def _run(self, stacking_class):
@@ -3022,7 +3018,8 @@ class IndiAllSkyDarksSigmaClip(IndiAllSkyDarksProcessor):
         logger.info('Master Dark average adu: %0.2f', dark_adu_avg)
 
 
-        combined_dark.write(filename_p)
+        # Only the dark is used later, its mask and uncertainty would more than triple the file size
+        combined_dark.write(filename_p, hdu_mask=None, hdu_uncertainty=None)
 
 
         # counting hot pixels does not work on the data before being written to the file, I have no idea why
