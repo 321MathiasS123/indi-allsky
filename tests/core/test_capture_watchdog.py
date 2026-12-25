@@ -351,11 +351,11 @@ def test_supervisor_keeps_monitor_running_until_worker_has_stopped():
 @pytest.mark.parametrize('shutdown', [False, True])
 def test_dark_maintenance_stops_monitor_and_respects_service_shutdown(shutdown):
     actions = []
-    dark = Mock()
+    dark = Mock(CAPTURE_RESTORE_TIMEOUT_SECONDS=120)
     namespace = load_methods('allsky.py', 'IndiAllSky', ['_runDarkAutomationTask', '_stopCaptureWorker'], {
-        '__file__': __file__, 'Path': Path, 'logger': Mock(), 'app': Mock(), 'dark_automation': dark,
+        'time': SimpleNamespace(monotonic=lambda: 100), '__file__': __file__, 'Path': Path, 'logger': Mock(), 'app': Mock(), 'dark_automation': dark,
     })
-    parent = Mock(_dark_automation_task_id=7, _shutdown=False, _terminate=False)
+    parent = Mock(_dark_automation_task_id=7, _shutdown=False, _terminate=False, _dark_restore_audit_complete=True)
     parent.capture_worker.is_alive.return_value = True
     def finish_join(timeout=None):
         assert timeout == 1.0
@@ -377,7 +377,10 @@ def test_dark_maintenance_stops_monitor_and_respects_service_shutdown(shutdown):
 
     assert parent._dark_automation_task_id is None
     assert actions == ['join', 'stop monitor', 'maintenance'] + ([] if shutdown else ['restart'])
-    assert dark.mark_capture_restored.call_count == int(not shutdown)
+    # The main loop reports capture as restored once the camera is ready.
+    assert parent._dark_restore_audit_complete is shutdown
+    if not shutdown:
+        assert parent._dark_restore_deadline == 220
 
 
 def test_supervisor_starts_replacement_before_notifying(monkeypatch):
@@ -452,6 +455,7 @@ def run_capture_loop(clock, *, night=True, paused=False, day_enabled=True, deliv
         night=night, moonmode=False, night_av=SharedModes([int(night), 0]),
         astro_av={constants.ASTRO_SUN_ALT: -9.0},
         detectNight=lambda: None, _initialize=lambda: None, _pre_run_tasks=lambda: None,
+        _restoreDarkCaptureGeometry=lambda finished=False: None, camera_ready=Mock(),
         _dateCalcs=SimpleNamespace(getNextDayNightTransition=lambda: SimpleNamespace(timestamp=lambda: 999999),
                                   getDayDate=lambda: date(2026, 10, 8)),
         indiclient=SimpleNamespace(disconnected=False, ccd_removed=False, getCcdExposureStatus=status,
