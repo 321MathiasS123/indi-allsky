@@ -43,6 +43,9 @@ def _render_builder(
             'camera_count': 0,
             'entry_count': 0,
             'size': '0 B',
+            'active_selection_batches': [],
+            'inactive_selection_batches': [],
+            'activatable_selection_batches': [],
         }
     if darkframe_list is None:
         darkframe_list = []
@@ -85,7 +88,6 @@ def _render_builder(
         'exposure_delay': 0.0,
         'temperature_range': 5.0,
         'temperature_range_source': 'legacy_default',
-        'temperature_source': 'auto',
         'temperature_delta': 5.0,
         'temperature_target': None,
         'target_count': suggested_count,
@@ -113,7 +115,6 @@ def _render_builder(
         'temperature_ready_target_count': temperature_ready_count,
         'temperature_checked': True,
         'temperature': 20,
-        'temperature_status_label': 'Covered',
         'target_temperatures': [],
         'counts': {
             'exact': ready_count,
@@ -136,12 +137,6 @@ def _render_builder(
         'camera_id': 1,
         'dark_execution_preview': preview,
         'dark_analysis': analysis,
-        'dark_temperature_sources': [{
-            'key': 'auto',
-            'label': 'Automatic camera temperature',
-            'category': 'automatic',
-            'slot': None,
-        }],
         'dark_automation_can_review': automation_can_run or config_requires_reload,
         'dark_automation_can_run': automation_can_run,
         'dark_config_requires_reload': config_requires_reload,
@@ -310,7 +305,6 @@ def test_dark_interface_visual_system_follows_semantic_theme_tokens():
     assert '.dark-library-health-grid' in template
     assert 'grid-template-columns: repeat(6, minmax(0, 1fr));' in template
     assert '#dark-page-content .tw\\:alert-warning { border-left-color: var(--color-warning); }' in template
-    assert '.dark-builder-step-marker--danger' in template
     assert 'dark_builder_preview_version' not in template
     assert '--dark-action-strong:' in template
     assert '--dark-warning-content: var(--color-warning-content);' in template
@@ -632,6 +626,9 @@ def test_library_removal_explains_temperature_groups_and_master_status():
         'camera_count': 1,
         'entry_count': 4,
         'size': '4.0 KiB',
+        'active_selection_batches': [{'camera_id': 1, 'selection': {'dark_ids': [1], 'bpm_ids': [11]}}],
+        'inactive_selection_batches': [{'camera_id': 1, 'selection': {'dark_ids': [2], 'bpm_ids': [12]}}],
+        'activatable_selection_batches': [{'camera_id': 1, 'selection': {'dark_ids': [2], 'bpm_ids': [12]}}],
         'cameras': [{
             'id': 1,
             'name': 'Test Camera',
@@ -833,7 +830,6 @@ def test_library_removal_explains_temperature_groups_and_master_status():
     maintenance_style = html.split('#dark-library-maintenance {', 1)[1].split('}', 1)[0]
     assert 'border-left' not in maintenance_style
     assert 'background-color: var(--color-base-200);' in html
-    assert 'background-color: color-mix(in oklab, var(--color-warning) 12%, var(--color-base-100));' in html
     assert 'id="dark-removal-confirmation-input" class="tw:input tw:input-bordered tw:input-error' in html
     assert 'Type <span class="tw:font-mono">DELETE</span> to confirm permanent deletion' in html
     assert "const darkRemovalConfirmationText = 'DELETE';" in html
@@ -1020,7 +1016,7 @@ def test_recommendation_origin_and_overviews_are_explicitly_labelled():
     assert 'id="dark-saved-exposure-max">30 seconds</strong> (capped by the camera if necessary)' in html
     assert 'Strategy: <strong>Exposure priority</strong>' in html
     assert 'Builder settings' in html
-    assert 'id="dark-input-temperature-source">Automatic camera temperature</strong>' in html
+    assert 'id="dark-input-temperature-source">Waiting for the next image</strong>' in html
     assert 'id="dark-input-temperature-range">5</span>°C' in html
     assert 'id="dark-input-exposure-step">5</span> seconds' in html
     assert 'Step 1 supplies temperature settings; Step 3 → Advanced options supplies the interval' in html
@@ -1083,7 +1079,7 @@ def test_recalculated_plan_updates_every_recommendation_surface():
     assert "$('#dark-recommendation-temperature-coverage')" in html
     assert "$('#dark-coverage-' + kind).text(Number(counts[kind]) || 0);" in html
     assert "const overviewBody = $('#dark-recommendation-overview-body');" in html
-    assert "$('#dark-input-temperature-source').text(temperatureSourceLabel);" in html
+    assert "$('#dark-temperature-source, #dark-input-temperature-source').text(" in html
     assert "$('#dark-input-temperature-range').text(temperatureRangeLabel);" in html
     assert "$('#dark-recommendation-exposure-step, #dark-input-exposure-step')" in html
     assert 'renderDarkRecommendation(plan);' in html
@@ -1351,7 +1347,6 @@ def test_builder_refreshes_camera_temperature_after_completed_exposures():
     assert 'refreshDarkPlan({preserve_group_edits: true});' in html
     assert "option[value=\"temperature_series\"]" in html
     assert ".prop('disabled', !cameraTemperatureAvailable)" in html
-    assert 'No camera temperature sensor found' in html
     assert 'Waiting for the next camera exposure' in html
 
 

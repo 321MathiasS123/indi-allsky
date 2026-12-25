@@ -51,13 +51,12 @@ from ..dark_library import analyze_dark_plan
 from ..dark_library import build_dark_plan
 from ..dark_library import camera_temperature_preferences
 from ..dark_library import frame_matches_plan_profile
+from ..dark_library import frame_origin
 from ..dark_library import update_camera_temperature_preferences
 from ..dark_library import validate_temperature_range
 from ..capture_state import CameraCapabilities
 from ..capture_state import build_effective_capture_state
 from ..temperature import resolve_temperature
-from ..temperature import temperature_source_choices
-from ..temperature import temperature_source_signature
 
 from cryptography.fernet import InvalidToken
 
@@ -96,6 +95,7 @@ from .models import IndiAllSkyDbFitsImageTable
 from .models import IndiAllSkyDbPanoramaImageTable
 from .models import IndiAllSkyDbPanoramaVideoTable
 from .models import IndiAllSkyDbThumbnailTable
+from .models import IndiAllSkyDbStateTable
 from .models import IndiAllSkyDbTaskQueueTable
 from .models import IndiAllSkyDbNotificationTable
 from .models import IndiAllSkyDbUserTable
@@ -1243,6 +1243,25 @@ class CamerasView(TemplateView):
         return context
 
 
+def _dark_inventory_frame(frame_type, frame, exists):
+    return DarkInventoryFrame(
+        frame_type=frame_type,
+        frame_id=frame.id,
+        camera_id=frame.camera_id,
+        active=bool(frame.active),
+        exists=exists,
+        bit_depth=frame.bitdepth,
+        exposure=float(frame.exposure),
+        gain=float(frame.gain),
+        binning=int(frame.binmode),
+        temperature=frame.temp,
+        width=frame.width,
+        height=frame.height,
+        create_date=frame.createDate,
+        origin=frame_origin(frame),
+    )
+
+
 def _dark_inventory_for_camera(camera_id):
     inventory = []
     frame_models = (
@@ -1256,55 +1275,43 @@ def _dark_inventory_for_camera(camera_id):
                 exists = frame.getFilesystemPath().is_file()
             except OSError:
                 exists = False
-            inventory.append(DarkInventoryFrame(
-                frame_type=frame_type,
-                frame_id=frame.id,
-                camera_id=frame.camera_id,
-                active=bool(frame.active),
-                exists=exists,
-                bit_depth=frame.bitdepth,
-                exposure=float(frame.exposure),
-                gain=float(frame.gain),
-                binning=int(frame.binmode),
-                temperature=frame.temp,
-                width=frame.width,
-                height=frame.height,
-                create_date=frame.createDate,
-            ))
+            inventory.append(_dark_inventory_frame(frame_type, frame, exists))
     return inventory
 
 
-def _dark_temperature_reading(camera_id, config, source='auto'):
+def _dark_temperature_reading(camera_id, config, max_age=timedelta(minutes=15)):
     latest_image = IndiAllSkyDbImageTable.query\
         .filter(IndiAllSkyDbImageTable.camera_id == int(camera_id))\
-        .filter(IndiAllSkyDbImageTable.createDate > (datetime.now() - timedelta(minutes=15)))\
+        .filter(IndiAllSkyDbImageTable.createDate > (datetime.now() - max_age))\
         .order_by(IndiAllSkyDbImageTable.createDate.desc())\
         .first()
     if latest_image is None:
         return None
-    sensor_values = dict(latest_image.data or {})
-    if config.get('CCD_TEMP_SCRIPT'):
-        # Older image rows do not identify whether their main temperature came
-        # from the camera or the configured script. It is still the best recent
-        # value for an explicit script selection.
-        sensor_values['external_script'] = latest_image.temp
-    return resolve_temperature(
-        config,
-        camera_temperature=latest_image.temp,
-        sensor_values=sensor_values,
-        source=source,
-    )
+    # Images are stored with the value of the script if one is configured.
+    script_temperature = latest_image.temp if config.get('CCD_TEMP_SCRIPT') else None
+    return resolve_temperature(latest_image.temp, script_temperature)
 
 
-def _dark_current_temperature(camera_id, config, source='auto'):
-    reading = _dark_temperature_reading(camera_id, config, source=source)
+def _dark_current_temperature(camera_id, config):
+    reading = _dark_temperature_reading(camera_id, config)
     return reading.value if reading is not None else None
 
 
-def _dark_validate_temperature_series(options, reading):
+def _dark_temperature_series_available(camera_id, config, reading):
+    """Report whether the camera has a temperature sensor.
+
+    A series measures the temperature itself. After a pause an older image is
+    enough to know that the camera reports one.
+    """
+    if reading is None:
+        reading = _dark_temperature_reading(camera_id, config, max_age=timedelta(days=30))
+    return reading is not None and reading.category != 'unavailable'
+
+
+def _dark_validate_temperature_series(options, reading, camera_id, config):
     if options['capture_mode'] != dark_automation.CAPTURE_MODE_TEMPERATURE_SERIES:
         return
-    if reading is None or reading.source.category == 'unavailable':
+    if not _dark_temperature_series_available(camera_id, config, reading):
         raise dark_automation.DarkAutomationError(
             'Temperature-series capture needs a camera temperature reading. '
             'Wait for the next exposure and try again.'
@@ -1344,8 +1351,6 @@ def _dark_capture_options(
         raise dark_automation.DarkAutomationError('Enter valid exposure maximum and step values')
     if not math.isfinite(exposure_max) or exposure_max < 1.0:
         raise dark_automation.DarkAutomationError('The exposure maximum must be at least 1 second')
-    if abs(exposure_max - round(exposure_max)) > 0.000001:
-        raise dark_automation.DarkAutomationError('The exposure maximum must use whole seconds')
     if exposure_max > configured_maximum + 0.000001:
         raise dark_automation.DarkAutomationError(
             'The dark exposure maximum cannot exceed the current configured camera maximum'
@@ -1368,14 +1373,6 @@ def _dark_capture_options(
     temperature_policy = str(request_data.get('temperature_policy') or 'recommended')
     if temperature_policy not in dark_automation.TEMPERATURE_POLICIES:
         raise dark_automation.DarkAutomationError('Select a valid temperature policy')
-    temperature_source = str(request_data.get('temperature_source') or 'auto')
-    available_temperature_sources = {
-        choice['key'] for choice in temperature_source_choices(config)
-    }
-    if temperature_source not in available_temperature_sources:
-        raise dark_automation.DarkAutomationError(
-            'The selected temperature source is no longer configured'
-        )
     capture_mode = str(
         request_data.get('capture_mode') or dark_automation.CAPTURE_MODE_SINGLE
     )
@@ -1441,13 +1438,41 @@ def _dark_capture_options(
         'capture_order': capture_order,
         'temperature_range': temperature_range,
         'temperature_policy': temperature_policy,
-        'temperature_source': temperature_source,
         'capture_mode': capture_mode,
         'temperature_delta': float(round(temperature_delta, 3)),
         'temperature_target': (
             None if temperature_target is None else float(round(temperature_target, 3))
         ),
     }
+
+
+def _dark_requested_analysis(view, request_data):
+    """Check the settings of a plan or start request and compare them with the library."""
+    temperature_preferences = camera_temperature_preferences(view.camera)
+    options = _dark_capture_options(
+        request_data,
+        view.indi_allsky_config,
+        CameraCapabilities.from_camera(view.camera),
+        temperature_range_default=temperature_preferences['temperature_range'],
+        temperature_step_default=temperature_preferences['temperature_step'],
+    )
+    temperature_reading = _dark_temperature_reading(view.camera.id, view.indi_allsky_config)
+    _dark_validate_temperature_series(
+        options, temperature_reading, view.camera.id, view.indi_allsky_config,
+    )
+    temperature = None
+    if temperature_reading is not None and options['temperature_policy'] == 'recommended':
+        temperature = temperature_reading.value
+    capabilities, capture_state, coverage = _build_dark_analysis(
+        view.indi_allsky_config,
+        view.camera,
+        quality=str(request_data.get('quality') or 'balanced'),
+        temperature=temperature,
+        exposure_max=options['exposure_max'],
+        exposure_step=options['exposure_step'],
+        temperature_range=options['temperature_range'],
+    )
+    return temperature_preferences, options, temperature_reading, capabilities, capture_state, coverage
 
 
 def _build_dark_analysis(
@@ -1572,17 +1597,7 @@ def _dark_library_removal_coverage(camera, config, selection):
             )
         )
 
-    return {
-        'evaluated': True,
-        'level': level,
-        'message': message,
-        'target_count': comparison['target_count'],
-        'before_structural_missing': before_structural_missing,
-        'after_structural_missing': after_structural_missing,
-        'before_temperature_additions': before_temperature_additions,
-        'after_temperature_additions': after_temperature_additions,
-        'temperature_checked': temperature_checked,
-    }
+    return {'level': level, 'message': message}
 
 
 def _dark_library_eligibility_coverage(camera, config, selection, active):
@@ -1642,17 +1657,7 @@ def _dark_library_eligibility_coverage(camera, config, selection, active):
             'This does not reduce current coverage. The files stay stored and can be activated again.'
         )
 
-    return {
-        'evaluated': True,
-        'level': level,
-        'message': message,
-        'target_count': comparison['target_count'],
-        'before_structural_missing': before_structural_missing,
-        'after_structural_missing': after_structural_missing,
-        'before_temperature_additions': before_temperature_additions,
-        'after_temperature_additions': after_temperature_additions,
-        'temperature_checked': temperature_checked,
-    }
+    return {'level': level, 'message': message}
 
 
 def _dark_task_candidates():
@@ -1712,7 +1717,51 @@ def _dark_active_config_id(view):
 def _dark_config_requires_reload(view):
     if not _dark_capture_controller_available(view):
         return False
-    return _dark_active_config_id(view) != int(view.indi_allsky_config_id)
+    active_config_id = _dark_active_config_id(view)
+    if active_config_id is None:
+        return True
+    return not dark_automation.configurations_match(
+        active_config_id,
+        view.indi_allsky_config_id,
+    )
+
+
+def _dark_task_status(task):
+    """Describe a task, including a cancellation its runner has not seen yet."""
+    return dark_automation.task_public_status(
+        task,
+        cancel_requested=dark_automation.task_cancel_requested(
+            db,
+            IndiAllSkyDbStateTable,
+            task,
+        ),
+    )
+
+
+def _withdraw_simultaneous_dark_task(task):
+    """Withdraw a new task if another request queued one at the same moment."""
+    db.session.expire_all()
+    earlier_task = _find_active_dark_task(
+        tasks=[other for other in _dark_task_candidates() if other.id < task.id],
+    )
+    if earlier_task is None:
+        return None
+    if not dark_automation.claim_task(
+            db,
+            IndiAllSkyDbTaskQueueTable,
+            task.id,
+            TaskQueueState.MANUAL,
+            TaskQueueState.EXPIRED,
+    ):
+        return None  # the controller has already decided about it
+    task.data = {
+        **task.data,
+        'status': 'cancelled',
+        'capture_restored': True,
+        'completed_utc': datetime.now(timezone.utc).isoformat(),
+    }
+    db.session.commit()
+    return earlier_task
 
 
 def _dark_library_table_summary(rows):
@@ -1793,145 +1842,52 @@ class DarkFramesView(TemplateView):
             bpm_list,
         )
 
-        d_info_list = list()
-        dark_inventory = list()
+        info_by_type = {'dark': {}, 'bpm': {}}
         inventory_index = {}
         # Reuse these filesystem results when the maintenance catalog is built below.
         library_frame_sizes = {}
-        for d in darkframe_list:
-            file_path = d.getFilesystemPath()
+        for frame_type, frames in (('dark', darkframe_list), ('bpm', bpm_list)):
+            for frame in frames:
+                file_path = frame.getFilesystemPath()
 
-            try:
-                file_stat = file_path.stat()
-                file_exists = stat.S_ISREG(file_stat.st_mode)
-                file_size = file_stat.st_size if file_exists else 0
-            except OSError:
-                file_size = 0
-                file_exists = False
-            library_frame_sizes[('dark', int(d.id))] = file_size
+                try:
+                    file_stat = file_path.stat()
+                    file_exists = stat.S_ISREG(file_stat.st_mode)
+                    file_size = file_stat.st_size if file_exists else 0
+                except OSError:
+                    file_size = 0
+                    file_exists = False
 
-            dark_data = d.data or {}
-            eligibility = dark_automation.library_entry_eligibility(d)
+                frame_data = frame.data or {}
+                frame_key = (frame_type, int(frame.id))
+                library_frame_sizes[frame_key] = file_size
+                inventory_index[frame_key] = _dark_inventory_frame(frame_type, frame, file_exists)
+                info_by_type[frame_type][int(frame.id)] = {
+                    'id' : frame.id,
+                    'createDate'   : frame.createDate,
+                    'active'       : frame.active,
+                    'eligibility_reason_label': dark_automation.library_entry_eligibility(frame)['reason_label'],
+                    'bitdepth'     : frame.bitdepth,
+                    'gain'         : frame.gain,
+                    'exposure'     : frame.exposure,
+                    'binmode'      : frame.binmode,
+                    'width'        : frame.width,
+                    'height'       : frame.height,
+                    'temp'         : frame.temp,
+                    'adu'          : frame.adu,
+                    'url'          : frame.getUrl(),
+                    'hot_pixels'   : frame_data.get('hot_pixels', -1),
+                    'method'       : frame_data.get('method', ''),
+                    'size_mb'      : file_size / 1024 / 1024,
+                    'exists'       : file_exists,
+                    'temperature_min': None if frame.temp is None else float(frame.temp) - temperature_range,
+                    'temperature_max': None if frame.temp is None else float(frame.temp) + temperature_range,
+                    'configuration_compatible': None,
+                }
 
-            d_info = {
-                'id' : d.id,
-                'camera_name'  : d.camera.name,
-                'createDate'   : d.createDate,
-                'active'       : d.active,
-                'eligibility_reason_label': eligibility['reason_label'],
-                'eligibility_staged': eligibility['staged'],
-                'bitdepth'     : d.bitdepth,
-                'gain'         : d.gain,
-                'exposure'     : d.exposure,
-                'binmode'      : d.binmode,
-                'width'        : d.width,
-                'height'       : d.height,
-                'temp'         : d.temp,
-                'adu'          : d.adu,
-                'filename'     : d.filename,
-                'url'          : d.getUrl(),
-                'hot_pixels'   : dark_data.get('hot_pixels', -1),
-                'method'       : dark_data.get('method', ''),
-                'size_mb'      : file_size / 1024 / 1024,
-                'exists'       : file_exists,
-                'temperature_min': (
-                    None if d.temp is None else float(d.temp) - temperature_range
-                ),
-                'temperature_max': (
-                    None if d.temp is None else float(d.temp) + temperature_range
-                ),
-                'configuration_compatible': None,
-            }
-
-            d_info_list.append(d_info)
-            inventory_frame = DarkInventoryFrame(
-                frame_type='dark',
-                frame_id=d.id,
-                camera_id=d.camera_id,
-                active=bool(d.active),
-                exists=file_exists,
-                bit_depth=d.bitdepth,
-                exposure=float(d.exposure),
-                gain=float(d.gain),
-                binning=int(d.binmode),
-                temperature=d.temp,
-                width=d.width,
-                height=d.height,
-                create_date=d.createDate,
-            )
-            dark_inventory.append(inventory_frame)
-            inventory_index[('dark', int(d.id))] = inventory_frame
-
-
-        b_info_list = list()
-        for b in bpm_list:
-            file_path = b.getFilesystemPath()
-
-            try:
-                file_stat = file_path.stat()
-                file_exists = stat.S_ISREG(file_stat.st_mode)
-                file_size = file_stat.st_size if file_exists else 0
-            except OSError:
-                file_size = 0
-                file_exists = False
-            library_frame_sizes[('bpm', int(b.id))] = file_size
-
-            bpm_data = b.data or {}
-            eligibility = dark_automation.library_entry_eligibility(b)
-
-            b_info = {
-                'id' : b.id,
-                'camera_name'  : b.camera.name,
-                'createDate'   : b.createDate,
-                'active'       : b.active,
-                'eligibility_reason_label': eligibility['reason_label'],
-                'eligibility_staged': eligibility['staged'],
-                'bitdepth'     : b.bitdepth,
-                'gain'         : b.gain,
-                'exposure'     : b.exposure,
-                'binmode'      : b.binmode,
-                'width'        : b.width,
-                'height'       : b.height,
-                'temp'         : b.temp,
-                'adu'          : b.adu,
-                'filename'     : b.filename,
-                'url'          : b.getUrl(),
-                'hot_pixels'   : bpm_data.get('hot_pixels', -1),
-                'method'       : bpm_data.get('method', ''),
-                'size_mb'      : file_size / 1024 / 1024,
-                'exists'       : file_exists,
-                'temperature_min': (
-                    None if b.temp is None else float(b.temp) - temperature_range
-                ),
-                'temperature_max': (
-                    None if b.temp is None else float(b.temp) + temperature_range
-                ),
-                'configuration_compatible': None,
-            }
-
-            b_info_list.append(b_info)
-            inventory_frame = DarkInventoryFrame(
-                frame_type='bpm',
-                frame_id=b.id,
-                camera_id=b.camera_id,
-                active=bool(b.active),
-                exists=file_exists,
-                bit_depth=b.bitdepth,
-                exposure=float(b.exposure),
-                gain=float(b.gain),
-                binning=int(b.binmode),
-                temperature=b.temp,
-                width=b.width,
-                height=b.height,
-                create_date=b.createDate,
-            )
-            dark_inventory.append(inventory_frame)
-            inventory_index[('bpm', int(b.id))] = inventory_frame
-
-        info_by_type = {
-            'dark': {int(row['id']): row for row in d_info_list},
-            'bpm': {int(row['id']): row for row in b_info_list},
-        }
+        d_info_list = list(info_by_type['dark'].values())
+        b_info_list = list(info_by_type['bpm'].values())
+        dark_inventory = list(inventory_index.values())
         for frame_type, rows in (('dark', d_info_list), ('bpm', b_info_list)):
             for row in rows:
                 pairing = partner_index.get((frame_type, int(row['id'])), {})
@@ -1950,7 +1906,6 @@ class DarkFramesView(TemplateView):
                     -int(partner['id']),
                 ))
                 partner = partner_rows[0] if partner_rows else None
-                row['partner_type'] = partner_type
                 row['partner_id'] = partner['id'] if partner is not None else None
                 row['partner_active'] = (
                     bool(partner['active']) if partner is not None else False
@@ -1995,6 +1950,9 @@ class DarkFramesView(TemplateView):
             dark_analysis['temperature_reading'] = (
                 temperature_reading.to_dict() if temperature_reading is not None else None
             )
+            dark_analysis['temperature_series_available'] = _dark_temperature_series_available(
+                self.camera.id, self.indi_allsky_config, temperature_reading,
+            )
             initial_strategy = (
                 dark_coverage.suggested_action
                 if dark_coverage.suggested_action in ('complete', 'rebuild')
@@ -2035,21 +1993,18 @@ class DarkFramesView(TemplateView):
                 'exposure_delay': 0.0,
                 'estimated_time': '0h 00m 00s',
                 'estimated_library_storage': '0 B',
-                'estimated_peak_storage': '0 B',
                 'exposure_max': 1.0,
                 'exposure_step': 5.0,
                 'capture_order': 'long_first',
                 'temperature_policy': 'recommended',
                 'temperature_range': DEFAULT_TEMPERATURE_RANGE,
                 'temperature_range_source': 'legacy_default',
-                'temperature_source': 'auto',
                 'capture_mode': dark_automation.CAPTURE_MODE_SINGLE,
                 'temperature_delta': DEFAULT_TEMPERATURE_RANGE,
                 'temperature_target': _dark_default_temperature_target(
                     self.indi_allsky_config,
                 ),
                 'temperature_set_count': None,
-                'estimate_scope': 'complete_task',
                 'config_signature': '',
                 'quality': 'balanced',
                 'recommended_method': 'sigmaclip',
@@ -2080,9 +2035,6 @@ class DarkFramesView(TemplateView):
         context['bpm_summary'] = _dark_library_table_summary(b_info_list)
         context['dark_analysis'] = dark_analysis
         context['dark_execution_preview'] = dark_execution_preview
-        context['dark_temperature_sources'] = temperature_source_choices(
-            self.indi_allsky_config,
-        )
         dark_config_can_save = _can_save_standard_configuration()
         dark_automation_authorized = bool(
             dark_config_can_save
@@ -2117,10 +2069,6 @@ class DarkFramesView(TemplateView):
             dark_config_can_save
             and dark_library_catalog['entry_count'] > 0
         )
-        # Retain the old context name for extensions that still inspect it.
-        context['dark_library_can_flush'] = context['dark_library_can_manage']
-        context['camera_name'] = str(self.camera.name)
-        context['dark_library_entry_count'] = len(d_info_list) + len(b_info_list)
 
         return context
 
@@ -2141,40 +2089,10 @@ class AjaxDarkAutomationPlanView(BaseView):
         if not getattr(self.camera, 'local', False):
             return jsonify({'error': 'Dark capture is only available for a local camera.'}), 400
 
-        quality = str(request_data.get('quality') or 'balanced')
         strategy = str(request_data.get('strategy') or 'complete')
         try:
-            temperature_preferences = camera_temperature_preferences(self.camera)
-            capabilities = CameraCapabilities.from_camera(self.camera)
-            options = _dark_capture_options(
-                request_data,
-                self.indi_allsky_config,
-                capabilities,
-                temperature_range_default=temperature_preferences['temperature_range'],
-                temperature_step_default=temperature_preferences['temperature_step'],
-            )
-            temperature_reading = _dark_temperature_reading(
-                self.camera.id,
-                self.indi_allsky_config,
-                source=options['temperature_source'],
-            )
-            _dark_validate_temperature_series(options, temperature_reading)
-            analysis_temperature = (
-                (
-                    temperature_reading.value
-                    if temperature_reading is not None
-                    else None
-                )
-                if options['temperature_policy'] == 'recommended' else None
-            )
-            capabilities, capture_state, coverage = _build_dark_analysis(
-                self.indi_allsky_config,
-                self.camera,
-                quality=quality,
-                temperature=analysis_temperature,
-                exposure_max=options['exposure_max'],
-                exposure_step=options['exposure_step'],
-                temperature_range=options['temperature_range'],
+            temperature_preferences, options, temperature_reading, capabilities, capture_state, coverage = (
+                _dark_requested_analysis(self, request_data)
             )
             preview = dark_automation.execution_preview(
                 coverage,
@@ -2183,7 +2101,6 @@ class AjaxDarkAutomationPlanView(BaseView):
                 exposure_delay=options['exposure_delay'],
                 capture_order=options['capture_order'],
                 temperature_policy=options['temperature_policy'],
-                temperature_source=options['temperature_source'],
                 capture_mode=options['capture_mode'],
                 temperature_delta=options['temperature_delta'],
                 temperature_target=options['temperature_target'],
@@ -2208,8 +2125,8 @@ class AjaxDarkAutomationPlanView(BaseView):
         preview['analysis']['temperature_reading'] = (
             temperature_reading.to_dict() if temperature_reading is not None else None
         )
-        preview['temperature_sources'] = temperature_source_choices(
-            self.indi_allsky_config,
+        preview['analysis']['temperature_series_available'] = _dark_temperature_series_available(
+            self.camera.id, self.indi_allsky_config, temperature_reading,
         )
         return jsonify(preview)
 
@@ -2234,39 +2151,9 @@ class AjaxDarkAutomationStartView(BaseView):
         if not getattr(self.camera, 'local', False):
             return jsonify({'error': 'Dark capture is only available for a local camera.'}), 400
 
-        quality = str(request_data.get('quality') or 'balanced')
         try:
-            temperature_preferences = camera_temperature_preferences(self.camera)
-            capabilities = CameraCapabilities.from_camera(self.camera)
-            options = _dark_capture_options(
-                request_data,
-                self.indi_allsky_config,
-                capabilities,
-                temperature_range_default=temperature_preferences['temperature_range'],
-                temperature_step_default=temperature_preferences['temperature_step'],
-            )
-            temperature_reading = _dark_temperature_reading(
-                self.camera.id,
-                self.indi_allsky_config,
-                source=options['temperature_source'],
-            )
-            _dark_validate_temperature_series(options, temperature_reading)
-            analysis_temperature = (
-                (
-                    temperature_reading.value
-                    if temperature_reading is not None
-                    else None
-                )
-                if options['temperature_policy'] == 'recommended' else None
-            )
-            capabilities, capture_state, coverage = _build_dark_analysis(
-                self.indi_allsky_config,
-                self.camera,
-                quality=quality,
-                temperature=analysis_temperature,
-                exposure_max=options['exposure_max'],
-                exposure_step=options['exposure_step'],
-                temperature_range=options['temperature_range'],
+            _preferences, _options, _reading, capabilities, capture_state, coverage = (
+                _dark_requested_analysis(self, request_data)
             )
             execution = dark_automation.normalize_execution_request(
                 coverage,
@@ -2318,25 +2205,15 @@ class AjaxDarkAutomationStartView(BaseView):
             'groups': execution['groups'],
             'target_count': execution['target_count'],
             'estimated_seconds': execution['estimated_seconds'],
-            'estimated_time': execution['estimated_time'],
-            'estimated_library_bytes': execution['estimated_library_bytes'],
-            'estimated_library_storage': execution['estimated_library_storage'],
-            'estimated_peak_bytes': execution['estimated_peak_bytes'],
-            'estimated_peak_storage': execution['estimated_peak_storage'],
             'exposure_max': execution['exposure_max'],
             'exposure_step': execution['exposure_step'],
             'capture_order': execution['capture_order'],
             'temperature_policy': execution['temperature_policy'],
             'temperature_range': execution['temperature_range'],
-            'temperature_source': execution['temperature_source'],
-            'temperature_source_signature': temperature_source_signature(
-                self.indi_allsky_config,
-            ),
             'capture_mode': execution['capture_mode'],
             'temperature_delta': execution['temperature_delta'],
             'temperature_target': execution['temperature_target'],
             'temperature_set_count': execution['temperature_set_count'],
-            'estimate_scope': execution['estimate_scope'],
             'camera_covered_confirmed_utc': now_text,
             'capture_restored': False,
             'error': None,
@@ -2369,19 +2246,20 @@ class AjaxDarkAutomationStartView(BaseView):
                 'error': 'Dark capture could not be queued. Wait a moment and try again.',
             }), 500
 
-        response = dark_automation.task_public_status(task)
-        response['service_start_warning'] = service_start_warning
+        earlier_task = _withdraw_simultaneous_dark_task(task)
+        if earlier_task is not None:
+            return jsonify({
+                'error': 'Another dark capture is already queued or running.',
+                'task_id': earlier_task.id,
+            }), 409
+
+        response = _dark_task_status(task)
         return jsonify(response)
 
 
 def _dark_resolve_request_batches(request_data, selector):
-    """Resolve legacy or multi-camera library selections from one request."""
+    """Resolve the selected records of one or more camera libraries."""
     requested_batches = request_data.get('selections')
-    if requested_batches is None:
-        requested_batches = [{
-            'camera_id': request_data.get('camera_id'),
-            'selection': request_data.get('selection'),
-        }]
     if not isinstance(requested_batches, list) or not requested_batches:
         raise dark_automation.DarkAutomationError('Select at least one library item.')
     if len(requested_batches) > 128:
@@ -2438,6 +2316,40 @@ def _dark_public_selection_batches(batches):
     ]
 
 
+def _dark_coverage_impact(batches, request_data, evaluate):
+    """Describe what a selection changes for the camera shown on the page."""
+    page_batch = next(
+        (
+            batch for batch in batches
+            if str(batch['camera_id']) == str(request_data.get('page_camera_id'))
+        ),
+        None,
+    )
+    if page_batch is None:
+        return {
+            'level': 'other_camera',
+            'message': (
+                'Only other camera libraries are selected. Current-camera coverage '
+                'is unaffected.'
+            ),
+        }
+    try:
+        impact = evaluate(page_batch)
+    except (KeyError, TypeError, ValueError) as error:
+        app.logger.warning('Unable to preview the effect on dark-library coverage: %s', error)
+        impact = {
+            'level': 'unknown',
+            'message': 'The effect on coverage could not be checked. Review the selection.',
+        }
+    other_camera_count = len(batches) - 1
+    if other_camera_count:
+        impact['message'] += ' {0:d} other camera librar{1:s} also included.'.format(
+            other_camera_count,
+            'y is' if other_camera_count == 1 else 'ies are',
+        )
+    return impact
+
+
 def _dark_combined_selection_signature(batches):
     return dark_automation.library_selection_batches_signature([
         {
@@ -2460,13 +2372,7 @@ class AjaxDarkLibraryFlushView(BaseView):
         try:
             batches = _dark_resolve_request_batches(
                 request_data,
-                lambda models, camera_id, selection: (
-                    dark_automation.select_camera_library_entries(
-                        models,
-                        camera_id,
-                        selection=None if request_data.get('scope') == 'all' else selection,
-                    )
-                ),
+                dark_automation.select_camera_library_entries,
             )
         except dark_automation.DarkAutomationError as error:
             return jsonify({'error': str(error)}), 400
@@ -2484,72 +2390,23 @@ class AjaxDarkLibraryFlushView(BaseView):
         removal_label = str(request_data.get('label') or 'selected library records').strip()
         removal_label = removal_label[:160] or 'selected library records'
         if str(request_data.get('mode') or 'remove') == 'preview':
-            try:
-                page_camera_id = int(request_data.get('page_camera_id'))
-            except (TypeError, ValueError):
-                page_camera_id = -1
-            current_batch = next(
-                (
-                    batch for batch in batches
-                    if batch['camera_id'] == page_camera_id
-                ),
-                None,
-            )
-            if current_batch is not None:
-                try:
-                    coverage_impact = _dark_library_removal_coverage(
-                        current_batch['camera'],
-                        self.indi_allsky_config,
-                        current_batch['selection'],
-                    )
-                except (KeyError, TypeError, ValueError) as error:
-                    app.logger.warning('Unable to preview dark-library coverage impact: %s', error)
-                    coverage_impact = {
-                        'evaluated': False,
-                        'level': 'unknown',
-                        'message': (
-                            'Coverage impact could not be evaluated. Review the selected '
-                            'camera and records carefully.'
-                        ),
-                    }
-                other_camera_count = len(batches) - 1
-                if other_camera_count:
-                    coverage_impact['message'] = (
-                        coverage_impact['message']
-                        + ' ' + str(other_camera_count) + ' other camera librar'
-                        + ('y is' if other_camera_count == 1 else 'ies are')
-                        + ' also included.'
-                    )
-            else:
-                coverage_impact = {
-                    'evaluated': False,
-                    'level': 'other_camera',
-                    'message': (
-                        'Only other camera libraries are selected. Their files are isolated '
-                        'from the current camera, so current-camera coverage is unaffected.'
-                    ),
-                }
+            coverage_impact = _dark_coverage_impact(batches, request_data, lambda batch: (
+                _dark_library_removal_coverage(
+                    batch['camera'], self.indi_allsky_config, batch['selection'],
+                )
+            ))
             return jsonify({
-                'camera_id': primary['camera_id'],
-                'camera_name': str(primary['camera'].name),
-                'camera_count': len(batches),
                 'label': removal_label,
                 'dark_frames': dark_frames,
                 'bad_pixel_maps': bad_pixel_maps,
-                'entry_count': entry_count,
-                'size_bytes': size_bytes,
                 'size': dark_automation.format_bytes(size_bytes),
-                'selection': primary['selection'],
                 'selections': public_batches,
                 'selection_signature': combined_signature,
                 'coverage_impact': coverage_impact,
             })
 
         preview_signature = str(request_data.get('selection_signature') or '')
-        accepted_signatures = {combined_signature}
-        if len(batches) == 1:
-            accepted_signatures.add(primary['signature'])
-        if preview_signature not in accepted_signatures:
+        if preview_signature != combined_signature:
             return jsonify({
                 'error': (
                     'The selected library records changed after review. Preview the '
@@ -2577,8 +2434,6 @@ class AjaxDarkLibraryFlushView(BaseView):
             'owner': _dark_automation_owner(),
             'camera_id': primary['camera_id'],
             'camera_uuid': str(getattr(primary['camera'], 'uuid', '') or ''),
-            'removal_selection': primary['selection'],
-            'removal_selection_signature': primary['signature'],
             'removal_batches': public_batches,
             'removal_label': removal_label,
             'removal_entry_count': entry_count,
@@ -2589,7 +2444,6 @@ class AjaxDarkLibraryFlushView(BaseView):
             'capture_mode': dark_automation.CAPTURE_MODE_SINGLE,
             'target_count': 0,
             'estimated_seconds': 0,
-            'estimated_time': '0h 00m 00s',
             'capture_restored': False,
             'error': None,
             'progress': {
@@ -2620,8 +2474,14 @@ class AjaxDarkLibraryFlushView(BaseView):
                 'error': 'Library deletion could not be queued. Wait a moment and try again.',
             }), 500
 
-        response = dark_automation.task_public_status(task)
-        response['service_start_warning'] = service_start_warning
+        earlier_task = _withdraw_simultaneous_dark_task(task)
+        if earlier_task is not None:
+            return jsonify({
+                'error': 'Another dark-library task is already queued or running.',
+                'task_id': earlier_task.id,
+            }), 409
+
+        response = _dark_task_status(task)
         return jsonify(response)
 
 
@@ -2689,53 +2549,12 @@ class AjaxDarkLibraryEligibilityView(BaseView):
         label = label[:160] or 'selected master sets'
         mode = str(request_data.get('mode') or 'preview')
         if mode == 'preview':
-            try:
-                page_camera_id = int(request_data.get('page_camera_id'))
-            except (TypeError, ValueError):
-                page_camera_id = -1
-            current_batch = next(
-                (
-                    batch for batch in batches
-                    if batch['camera_id'] == page_camera_id
-                ),
-                None,
-            )
-            if current_batch is not None:
-                try:
-                    coverage_impact = _dark_library_eligibility_coverage(
-                        current_batch['camera'],
-                        self.indi_allsky_config,
-                        current_batch['selection'],
-                        active,
-                    )
-                except (KeyError, TypeError, ValueError) as error:
-                    app.logger.warning('Unable to preview eligibility coverage impact: %s', error)
-                    coverage_impact = {
-                        'evaluated': False,
-                        'level': 'unknown',
-                        'message': 'The effect on coverage could not be checked. Review the selection.',
-                    }
-                other_camera_count = len(batches) - 1
-                if other_camera_count:
-                    coverage_impact['message'] = (
-                        coverage_impact['message']
-                        + ' ' + str(other_camera_count) + ' other camera librar'
-                        + ('y is' if other_camera_count == 1 else 'ies are')
-                        + ' also included.'
-                    )
-            else:
-                coverage_impact = {
-                    'evaluated': False,
-                    'level': 'other_camera',
-                    'message': (
-                        'Only other camera libraries are selected. Current-camera coverage '
-                        'is unaffected.'
-                    ),
-                }
+            coverage_impact = _dark_coverage_impact(batches, request_data, lambda batch: (
+                _dark_library_eligibility_coverage(
+                    batch['camera'], self.indi_allsky_config, batch['selection'], active,
+                )
+            ))
             return jsonify({
-                'camera_id': primary['camera_id'],
-                'camera_name': str(primary['camera'].name),
-                'camera_count': len(batches),
                 'label': label,
                 'active': active,
                 'dark_frames': sum(
@@ -2744,10 +2563,7 @@ class AjaxDarkLibraryEligibilityView(BaseView):
                 'bad_pixel_maps': sum(
                     1 for frame in changing_entries if 'BadPixelMap' in type(frame).__name__
                 ),
-                'entry_count': len(changing_entries),
-                'selected_entry_count': entry_count,
                 'unchanged_entry_count': entry_count - len(changing_entries),
-                'selection': primary['selection'],
                 'selections': public_batches,
                 'selection_signature': combined_signature,
                 'coverage_impact': coverage_impact,
@@ -2755,10 +2571,7 @@ class AjaxDarkLibraryEligibilityView(BaseView):
 
         if mode != 'apply':
             return jsonify({'error': 'The requested activation action is invalid.'}), 400
-        accepted_signatures = {combined_signature}
-        if len(batches) == 1:
-            accepted_signatures.add(primary['signature'])
-        if str(request_data.get('selection_signature') or '') not in accepted_signatures:
+        if str(request_data.get('selection_signature') or '') != combined_signature:
             return jsonify({
                 'error': (
                     'The selected master sets changed after preview. Preview the action again.'
@@ -2766,7 +2579,7 @@ class AjaxDarkLibraryEligibilityView(BaseView):
             }), 409
 
         try:
-            changed = dark_automation.update_library_entries_eligibility(
+            dark_automation.update_library_entries_eligibility(
                 resolved_entries,
                 active,
             )
@@ -2780,15 +2593,7 @@ class AjaxDarkLibraryEligibilityView(BaseView):
             return jsonify({
                 'error': 'The activation state could not be changed. Try again.',
             }), 500
-        return jsonify({
-            'success': True,
-            'active': active,
-            'changed_entry_count': len(changed),
-            'message': (
-                'The selected master sets are active and can be used again.' if active
-                else 'The selected master sets are inactive but remain stored.'
-            ),
-        })
+        return jsonify({'success': True})
 
 
 class AjaxDarkAutomationStatusView(BaseView):
@@ -2805,8 +2610,13 @@ class AjaxDarkAutomationStatusView(BaseView):
 
         if (
                 task_data.get('status') == 'queued'
-                and task.createDate < (
-                    dark_automation.utc_now_naive() - timedelta(minutes=30)
+                and dark_automation.queued_task_expired(task_data)
+                and dark_automation.claim_task(
+                    db,
+                    IndiAllSkyDbTaskQueueTable,
+                    task.id,
+                    TaskQueueState.MANUAL,
+                    TaskQueueState.FAILED,
                 )
         ):
             task_data['status'] = 'failed'
@@ -2831,11 +2641,10 @@ class AjaxDarkAutomationStatusView(BaseView):
             )
             task_data['progress'] = progress
             task.data = task_data
-            task.state = TaskQueueState.FAILED
             task.result = 'Dark acquisition queue timeout'
             db.session.commit()
 
-        return jsonify(dark_automation.task_public_status(task))
+        return jsonify(_dark_task_status(task))
 
 
 class AjaxDarkAutomationCancelView(BaseView):
@@ -2853,26 +2662,20 @@ class AjaxDarkAutomationCancelView(BaseView):
         if task_data.get('owner') != _dark_automation_owner():
             return jsonify({'error': 'This dark-capture run is not available to this user.'}), 403
         if task_data.get('status') in dark_automation.TERMINAL_STATUSES:
-            return jsonify(dark_automation.task_public_status(task))
+            return jsonify(_dark_task_status(task))
 
-        task_data['cancel_requested'] = True
-        progress = dict(task_data.get('progress') or {})
-        if task.state == TaskQueueState.MANUAL:
-            task_data['status'] = 'cancelled'
-            task_data['completed_utc'] = datetime.now(timezone.utc).isoformat()
-            task_data['capture_restored'] = True
-            progress['phase'] = 'cancelled'
-            progress['message'] = 'Dark capture was cancelled before normal capture paused.'
-            task.state = TaskQueueState.EXPIRED
-            task.result = 'Dark acquisition cancelled'
-        else:
-            task_data['status'] = 'cancel_requested'
-            progress['phase'] = 'cancel_requested'
-            progress['message'] = dark_automation.CANCEL_REQUESTED_MESSAGE
-        task_data['progress'] = progress
-        task.data = task_data
-        db.session.commit()
-        return jsonify(dark_automation.task_public_status(task))
+        result = dark_automation.request_task_cancel(
+            db,
+            IndiAllSkyDbTaskQueueTable,
+            IndiAllSkyDbStateTable,
+            TaskQueueState,
+            task.id,
+        )
+        if result == dark_automation.CANCEL_RESULT_TOO_LATE:
+            return jsonify({
+                'error': 'The deletion has already started and can no longer be cancelled.',
+            }), 409
+        return jsonify(_dark_task_status(task))
 
 
 class ImageLagView(TemplateView):
@@ -6638,7 +6441,7 @@ class AjaxSetTimeView(BaseView):
 
         app.logger.warning('Disabling NTP time sync')
         manager.SetNTP(False, False)  # disable time sync
-        time.sleep(5.0)  # give enough time for time sync to diable
+        time.sleep(5.0)  # give enough time for time sync to disable
 
         r2 = manager.SetTime(epoch_msec, False, False)
 
@@ -7183,7 +6986,7 @@ class Fits2JpegView(BaseView):
         image_processor.convert_16bit_to_8bit()
 
 
-        # verticle flip
+        # vertical flip
         if p_config.get('IMAGE_FLIP_V'):
             image_processor.flip_v()
 
@@ -11822,7 +11625,7 @@ class JsonImageProcessingView(JsonView):
             image_processor.rotate_angle()
 
 
-            # verticle flip
+            # vertical flip
             image_processor.flip_v()
 
             # horizontal flip
@@ -11934,7 +11737,7 @@ class JsonImageProcessingView(JsonView):
                 image_processor.rotate_angle()
 
 
-            # verticle flip
+            # vertical flip
             if p_config.get('IMAGE_FLIP_V'):
                 image_processor.flip_v()
 

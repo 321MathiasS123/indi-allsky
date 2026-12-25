@@ -34,6 +34,8 @@ COVERAGE_STATUSES = (
 
 
 DEFAULT_TEMPERATURE_RANGE = 5.0
+# Capture shares gains as whole thousandths and rounds them down.
+GAIN_TOLERANCE = 0.0011
 MIN_TEMPERATURE_RANGE = 0.1
 MAX_TEMPERATURE_RANGE = 50.0
 DARK_LIBRARY_CAMERA_DATA_KEY = 'dark_library'
@@ -42,7 +44,37 @@ TEMPERATURE_STEP_CAMERA_DATA_KEY = 'temperature_series_step'
 
 
 def _gain_to_db(exposure_mode, gain):
-    return getattr(exposure_module, exposure_mode).gain2dB(gain)
+    try:
+        return getattr(exposure_module, exposure_mode).gain2dB(gain)
+    except ValueError:
+        raise ValueError(
+            'The selected exposure mode cannot use a gain of {0:g}. Choose gains above 0 '
+            'or another exposure mode in the configuration.'.format(gain)
+        )
+
+
+def stored_dark_exposure(exposure):
+    """Library entries keep whole seconds, a fraction covers the next second."""
+    return int(math.ceil(float(exposure) - 0.000001))
+
+
+def frame_origin(frame):
+    """Return the unbinned sensor position of a master, or None if unknown."""
+    origin = (getattr(frame, 'data', None) or {}).get('frame_origin') or {}
+    try:
+        return int(origin['x']), int(origin['y'])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def capability_origin(capabilities):
+    if capabilities.frame_x is None or capabilities.frame_y is None:
+        return None
+    return int(capabilities.frame_x), int(capabilities.frame_y)
+
+
+def origins_compatible(first, second):
+    return first is None or second is None or tuple(first) == tuple(second)
 
 
 def _db_to_gain(exposure_mode, gain_db):
@@ -137,6 +169,8 @@ class DarkTarget:
     width: Optional[int]
     height: Optional[int]
     temperature: Optional[float]
+    origin: Optional[Tuple[int, int]] = None
+    planes: int = 1
 
     @property
     def key(self):
@@ -161,6 +195,7 @@ class DarkPlan:
     exposures: Tuple[float, ...]
     targets: Tuple[DarkTarget, ...]
     warnings: Tuple[str, ...]
+    data_bit_depth: int = 0
 
 
 @dataclass(frozen=True)
@@ -178,6 +213,7 @@ class DarkInventoryFrame:
     width: Optional[int]
     height: Optional[int]
     create_date: Optional[datetime] = None
+    origin: Optional[Tuple[int, int]] = None
 
 
 @dataclass(frozen=True)
@@ -211,21 +247,6 @@ class DarkCoverageAnalysis:
     def counts(self):
         status_counts = Counter(coverage.status for coverage in self.target_coverages)
         return {status: status_counts.get(status, 0) for status in COVERAGE_STATUSES}
-
-    @property
-    def structural_counts(self):
-        status_counts = Counter(
-            coverage.status for coverage in self.structural_target_coverages
-        )
-        return {status: status_counts.get(status, 0) for status in COVERAGE_STATUSES}
-
-    @property
-    def structurally_complete(self):
-        return not self.structural_completion_targets
-
-    @property
-    def temperature_ready(self):
-        return not self.completion_targets
 
     @property
     def estimated_seconds(self):
@@ -315,6 +336,8 @@ def build_dark_plan(
                 width=width,
                 height=height,
                 temperature=profile.temperature,
+                origin=capability_origin(capabilities),
+                planes=profile.planes,
             )
 
             old_target = targets_by_key.get(target.key)
@@ -343,6 +366,7 @@ def build_dark_plan(
         exposures=target_exposures,
         targets=targets,
         warnings=tuple(dict.fromkeys(warnings)),
+        data_bit_depth=capture_state.data_bit_depth,
     )
 
 
@@ -416,36 +440,13 @@ def frame_matches_plan_profile(plan, frame):
         if target.height is not None and frame.height is not None:
             if frame.height != target.height:
                 continue
+        if not origins_compatible(target.origin, frame.origin):
+            continue
         return True
     return False
 
 
 def analysis_context(capture_state, capabilities, analysis):
-    action_labels = {
-        'none': 'Library covers the recommendation',
-        'temperature': 'Library complete; add a temperature layer',
-        'complete': 'Complete the recommended library',
-        'rebuild': 'Build the recommended library',
-    }
-    action_descriptions = {
-        'none': (
-            'All recommended gain and exposure pairs are present and suitable for the '
-            'configured or current temperature.'
-        ),
-        'temperature': (
-            'The gain and exposure library is complete. Capture another temperature layer '
-            'for better seasonal matching; existing layers remain active.'
-        ),
-        'complete': (
-            'Some recommended gain or exposure pairs are genuinely missing. Keep compatible '
-            'masters and capture the remaining structural and current-temperature gaps.'
-        ),
-        'rebuild': (
-            'No useful gain and exposure coverage was found for the current settings; '
-            'capture the complete recommendation.'
-        ),
-    }
-
     gain_values = sorted(set(round(target.gain, 6) for target in analysis.plan.targets))
     binnings = sorted(set(target.binning for target in analysis.plan.targets))
     bit_depths = sorted(set(
@@ -482,15 +483,9 @@ def analysis_context(capture_state, capabilities, analysis):
         'available': bool(analysis.plan.targets),
         'mode': capture_state.exposure_mode_label,
         'mode_description': _camera_strategy_description(capture_state),
-        'quality': analysis.plan.quality.label,
-        'gain_step_db': analysis.plan.quality.gain_step_db,
         'temperature_range': analysis.plan.quality.temperature_range,
         'continuous_gain': continuous_gain,
         'gain_policy_summary': gain_policy_summary,
-        'gain_values': gain_values,
-        'gain_summary': _number_list_summary(gain_values),
-        'exposures': list(analysis.plan.exposures),
-        'exposure_summary': _number_list_summary(analysis.plan.exposures, suffix='s'),
         'binnings': binnings,
         'bit_depths': bit_depths,
         'target_count': target_count,
@@ -498,32 +493,18 @@ def analysis_context(capture_state, capabilities, analysis):
         'completion_target_count': len(analysis.completion_targets),
         'structural_missing_target_count': structural_missing_count,
         'structural_ready_target_count': structural_ready_count,
-        'structurally_complete': analysis.structurally_complete,
-        'structural_status_label': (
-            'Complete' if analysis.structurally_complete else 'Incomplete'
-        ),
         'temperature_addition_target_count': temperature_addition_count,
         'temperature_ready_target_count': temperature_ready_count,
-        'temperature_ready': analysis.temperature_ready,
-        'temperature_status_label': (
-            'Covered'
-            if analysis.temperature_ready
-            else 'Additional layer recommended'
-        ),
         'refresh_target_count': len(analysis.plan.targets),
         'rebuild_target_count': len(analysis.plan.targets),
         'counts': analysis.counts,
-        'structural_counts': analysis.structural_counts,
         'suggested_action': analysis.suggested_action,
-        'suggested_action_label': action_labels[analysis.suggested_action],
-        'suggested_action_description': action_descriptions[analysis.suggested_action],
         'estimated_time': _format_duration(analysis.estimated_seconds),
         'temperature': analysis.temperature,
         'temperature_checked': analysis.temperature is not None or bool(target_temperatures),
         'target_temperatures': target_temperatures,
         'warnings': list(analysis.plan.warnings),
         'groups': _analysis_groups(analysis),
-        'config_signature': analysis.plan.config_signature,
         'capabilities': capabilities.to_dict(),
     }
 
@@ -759,7 +740,9 @@ def _coverage_for_frame_type(plan, target, inventory, frame_type, temperature):
         key=lambda frame: _runtime_frame_order(frame, temperature),
     )[0]
     gain_delta = selected_frame.gain - target.gain
-    exposure_delta = selected_frame.exposure - target.exposure
+    if abs(gain_delta) <= GAIN_TOLERANCE:
+        gain_delta = 0.0
+    exposure_delta = selected_frame.exposure - stored_dark_exposure(target.exposure)
 
     if abs(gain_delta) <= 0.000001 and abs(exposure_delta) <= 0.000001:
         status = COVERAGE_EXACT
@@ -823,26 +806,23 @@ def _build_complete_targets(
     for grouped_targets in continuous_groups.values():
         grouped_targets = sorted(grouped_targets, key=lambda target: target.gain)
         template_target = grouped_targets[0]
-        gain_min = grouped_targets[0].gain
-        gain_max = grouped_targets[-1].gain
         if ignore_temperature:
             target_temperature = None
         else:
             target_temperature = template_target.temperature
             if target_temperature is None:
                 target_temperature = temperature
+        planned_gains = tuple(target.gain for target in grouped_targets)
         existing_gains = _paired_existing_gains(
             plan,
             template_target,
             inventory,
             target_temperature,
-            gain_min,
-            gain_max,
+            planned_gains,
         )
         missing_gains = _continuous_missing_gains(
             template_target.exposure_mode,
-            gain_min,
-            gain_max,
+            planned_gains,
             existing_gains,
             plan.quality.gain_step_db,
         )
@@ -865,18 +845,18 @@ def _build_complete_targets(
     ))
 
 
-def _paired_existing_gains(plan, target, inventory, temperature, gain_min, gain_max):
+def _paired_existing_gains(plan, target, inventory, temperature, planned_gains):
+    """Return the gains that have a usable dark and bad pixel map."""
+    exposure = stored_dark_exposure(target.exposure)
     gains_by_type = {}
     for frame_type in ('dark', 'bpm'):
         gains = set()
         for frame in inventory:
             if frame.frame_type != frame_type:
                 continue
-            if not _base_compatible_except_gain(target, frame):
+            if not _base_compatible(target, frame):
                 continue
-            if abs(frame.exposure - target.exposure) > 0.000001:
-                continue
-            if frame.gain < gain_min or frame.gain > gain_max:
+            if abs(frame.exposure - exposure) > 0.000001:
                 continue
             if temperature is not None and not _temperature_compatible(
                     frame,
@@ -884,53 +864,49 @@ def _paired_existing_gains(plan, target, inventory, temperature, gain_min, gain_
                     plan.quality.temperature_range,
             ):
                 continue
-            gains.add(float(round(frame.gain, 6)))
+            # A stored gain can be a thousandth below the requested gain.
+            planned_gain = min(planned_gains, key=lambda gain: abs(gain - frame.gain))
+            if abs(planned_gain - frame.gain) <= GAIN_TOLERANCE:
+                gains.add(planned_gain)
+            elif planned_gains[0] < frame.gain < planned_gains[-1]:
+                gains.add(float(round(frame.gain, 6)))
         gains_by_type[frame_type] = gains
 
     return tuple(sorted(gains_by_type['dark'].intersection(gains_by_type['bpm'])))
 
 
-def _continuous_missing_gains(exposure_mode, gain_min, gain_max, existing_gains, maximum_gap_db):
-    gain_min_db = _gain_to_db(exposure_mode, gain_min)
-    gain_max_db = _gain_to_db(exposure_mode, gain_max)
-    existing_db = sorted(
-        _gain_to_db(exposure_mode, gain)
-        for gain in existing_gains
-        if gain >= gain_min and gain <= gain_max
-    )
-    missing_db = []
+def _continuous_missing_gains(exposure_mode, planned_gains, existing_gains, maximum_gap_db):
+    """Choose the fewest planned gains that close all gaps between stored gains.
 
-    if not any(abs(value - gain_min_db) <= 0.000001 for value in existing_db):
-        missing_db.append(gain_min_db)
-    current_db = gain_min_db
+    Only planned gains are used because they respect the camera's gain steps.
+    """
+    current_gain = planned_gains[0]
+    missing_gains = set() if current_gain in existing_gains else {current_gain}
 
-    while current_db < gain_max_db - 0.000001:
+    while current_gain < planned_gains[-1]:
+        reachable_db = _gain_to_db(exposure_mode, current_gain) + maximum_gap_db + 0.001
         reachable_existing = [
-            value for value in existing_db
-            if value > current_db + 0.000001 and value <= current_db + maximum_gap_db + 0.000001
+            gain for gain in existing_gains
+            if gain > current_gain and _gain_to_db(exposure_mode, gain) <= reachable_db
         ]
         if reachable_existing:
-            current_db = max(reachable_existing)
+            current_gain = max(reachable_existing)
             continue
 
-        next_db = min(current_db + maximum_gap_db, gain_max_db)
-        missing_db.append(next_db)
-        current_db = next_db
+        next_gains = [gain for gain in planned_gains if gain > current_gain]
+        reachable_planned = [
+            gain for gain in next_gains
+            if _gain_to_db(exposure_mode, gain) <= reachable_db
+        ]
+        # Large camera gain steps can exceed the gap of the selected quality.
+        current_gain = max(reachable_planned) if reachable_planned else min(next_gains)
+        if current_gain not in existing_gains:
+            missing_gains.add(current_gain)
 
-    missing_gains = tuple(sorted(set(
-        float(round(_db_to_gain(exposure_mode, gain_db), 6))
-        for gain_db in missing_db
-    )))
-    return missing_gains
+    return tuple(sorted(missing_gains))
 
 
 def _base_compatible(target, frame):
-    if not _base_compatible_except_gain(target, frame):
-        return False
-    return True
-
-
-def _base_compatible_except_gain(target, frame):
     if not frame.active or not frame.exists:
         return False
     if frame.camera_id != target.camera_id:
@@ -943,11 +919,16 @@ def _base_compatible_except_gain(target, frame):
         return False
     if target.height is not None and frame.height is not None and frame.height != target.height:
         return False
+    if not origins_compatible(target.origin, frame.origin):
+        return False
     return True
 
 
 def _directionally_compatible(target, frame):
-    return frame.gain >= target.gain and frame.exposure >= target.exposure
+    return (
+        frame.gain >= target.gain - GAIN_TOLERANCE
+        and frame.exposure >= stored_dark_exposure(target.exposure)
+    )
 
 
 def _same_capture_cell(target, frame):
@@ -955,9 +936,9 @@ def _same_capture_cell(target, frame):
         return False
     if frame.binning != target.binning:
         return False
-    if abs(frame.gain - target.gain) > 0.000001:
+    if abs(frame.gain - target.gain) > GAIN_TOLERANCE:
         return False
-    if abs(frame.exposure - target.exposure) > 0.000001:
+    if abs(frame.exposure - stored_dark_exposure(target.exposure)) > 0.000001:
         return False
     return True
 

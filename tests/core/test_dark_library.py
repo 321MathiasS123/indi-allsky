@@ -22,10 +22,13 @@ from indi_allsky.dark_library import build_dark_exposures
 from indi_allsky.dark_library import build_dark_plan
 from indi_allsky.dark_library import camera_temperature_preferences
 from indi_allsky.dark_library import frame_matches_plan_profile
+from indi_allsky.dark_library import stored_dark_exposure
 from indi_allsky.dark_library import update_camera_temperature_preferences
 from indi_allsky.dark_library import validate_temperature_range
 from indi_allsky.dark_automation import DarkAutomationError
 from indi_allsky.dark_automation import CANCEL_REQUESTED_MESSAGE
+from indi_allsky.dark_automation import _frame_matches_approved_target
+from indi_allsky.dark_automation import _frames_equivalent
 from indi_allsky.dark_automation import _log_error_summary
 from indi_allsky.dark_automation import _mark_task_capture_restored
 from indi_allsky.dark_automation import _overall_progress
@@ -43,11 +46,11 @@ from indi_allsky.dark_automation import cleanup_interrupted_capture_artifacts
 from indi_allsky.dark_automation import determine_capture_restore_state
 from indi_allsky.dark_automation import execution_preview
 from indi_allsky.dark_automation import estimate_execution_seconds
-from indi_allsky.dark_automation import estimate_execution_storage
-from indi_allsky.dark_automation import flush_camera_library
+from indi_allsky.dark_automation import estimate_library_bytes
 from indi_allsky.dark_automation import flush_library_batches
 from indi_allsky.dark_automation import library_selection_batches_signature
 from indi_allsky.dark_automation import normalize_execution_request
+from indi_allsky.dark_automation import pending_master_filename
 from indi_allsky.dark_automation import recommended_stacking_method
 from indi_allsky.dark_automation import reject_task_for_config_drift
 from indi_allsky.dark_automation import select_camera_library_entries
@@ -58,7 +61,6 @@ from indi_allsky.dark_automation import temperature_thresholds
 from indi_allsky.dark_automation import validate_execution_profiles
 from indi_allsky.dark_automation import library_entry_eligibility
 from indi_allsky.dark_automation import update_library_entries_eligibility
-from indi_allsky.dark_automation import utc_now_naive
 from indi_allsky.capture_state import CameraCapabilities
 from indi_allsky.capture_state import GAIN_KIND_CONTINUOUS
 from indi_allsky.capture_state import GAIN_KIND_DISCRETE
@@ -75,15 +77,6 @@ EXPOSURE_MODE_DB_1_10 = 'exposure_autogain_exp_prio_db_1_10'
 EXPOSURE_MODE_ISO = 'exposure_autogain_exp_prio_iso'
 EXPOSURE_MODE_ISO_1_100 = 'exposure_autogain_exp_prio_iso_1_100'
 EXPOSURE_MODE_LEGACY = 'exposure_legacy_autogain'
-
-
-def test_utc_now_naive_uses_the_utc_database_clock():
-    before = datetime.now(timezone.utc).replace(tzinfo=None)
-    result = utc_now_naive()
-    after = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    assert result.tzinfo is None
-    assert before <= result <= after
 
 
 def _config(exposure_mode=EXPOSURE_MODE_BASIC, exposure_max=30.0):
@@ -417,6 +410,17 @@ def test_libcamera_profiles_preserve_day_night_bit_depth_and_cooling_targets():
     assert profiles['sqm_day'].temperature == 35
 
 
+def test_cooler_target_is_not_matched_if_a_script_supplies_the_temperature():
+    config = _config()
+    config['CCD_COOLING'] = True
+    config['CCD_TEMP'] = -10
+    config['CCD_TEMP_SCRIPT'] = '/usr/local/bin/camera-temperature'
+
+    state = build_effective_capture_state(config, _capabilities())
+
+    assert {profile.temperature for profile in state.profiles} == {None}
+
+
 def test_libcamera_white_balance_omits_day_profiles_and_blocks_night_capture():
     config = _config()
     config['CAMERA_INTERFACE'] = 'libcamera_imx477'
@@ -644,7 +648,7 @@ def test_zwo_balanced_plan_uses_three_db_gain_steps():
     assert 'first lengthens exposure at the lowest configured auto-gain' in context['mode_description']
     assert 'spaced gain ladder at maximum exposure' in context['mode_description']
     assert context['temperature_range'] == 5.0
-    assert sorted(set(target.gain for target in plan.targets)) == [
+    assert sorted(set(target.gain for target in plan.targets if target.binning == 1)) == [
         0.0,
         30.0,
         60.0,
@@ -660,12 +664,16 @@ def test_zwo_balanced_plan_uses_three_db_gain_steps():
     assert plan.exposures == (1.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0)
     # At shorter exposures only minimum gain is reachable.  The complete gain
     # ladder is needed only where exposure has already reached its maximum.
-    assert len(plan.targets) == 17 * 2  # two distinct configured binnings
+    # Moon mode uses another binning here and never exceeds its own gain of 200.
+    assert sorted(set(target.gain for target in plan.targets if target.binning == 2)) == [
+        0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 200.0,
+    ]
+    assert len(plan.targets) == 17 + 14
     assert sorted(group['target_count'] for group in analysis_context(
         state,
         capabilities,
         analysis,
-    )['groups']) == [7, 7, 10, 10]
+    )['groups']) == [7, 7, 7, 10]
 
 
 def test_exposure_priority_plan_matches_reachable_controller_states_and_existing_library():
@@ -1045,8 +1053,7 @@ def test_warm_seasonal_library_is_covered_through_five_degree_boundary():
     assert warmer_boundary.target_coverages[0].status == COVERAGE_EXACT
     assert warmer_boundary.suggested_action == 'none'
     assert colder.target_coverages[0].status == COVERAGE_TEMPERATURE
-    assert colder.structurally_complete is True
-    assert colder.temperature_ready is False
+    assert colder.structural_completion_targets == ()
     assert colder.suggested_action == 'temperature'
     assert colder.completion_targets == plan.targets
     assert warmer.target_coverages[0].status == COVERAGE_TEMPERATURE
@@ -1054,10 +1061,9 @@ def test_warm_seasonal_library_is_covered_through_five_degree_boundary():
     assert warmer.completion_targets == plan.targets
 
     context = analysis_context(state, capabilities, colder)
-    assert context['structural_status_label'] == 'Complete'
     assert context['structural_missing_target_count'] == 0
     assert context['temperature_addition_target_count'] == 1
-    assert context['suggested_action_label'] == 'Library complete; add a temperature layer'
+    assert context['suggested_action'] == 'temperature'
 
 
 def test_temperature_recommendation_uses_selected_matching_distance():
@@ -1129,7 +1135,7 @@ def test_capture_temperature_drift_is_checked_per_gain_exposure_setting():
         25.0: COVERAGE_EXACT,
         30.0: COVERAGE_TEMPERATURE,
     }
-    assert analysis.structurally_complete is True
+    assert analysis.structural_completion_targets == ()
     assert analysis.suggested_action == 'temperature'
     assert tuple(target.exposure for target in analysis.completion_targets) == (30.0,)
 
@@ -1193,7 +1199,8 @@ def test_partial_continuous_library_is_used_when_filling_gain_gaps():
     assert any(coverage.status == COVERAGE_ACCEPTABLE for coverage in analysis.target_coverages)
     assert analysis.suggested_action == 'complete'
     assert 200.0 not in suggested_gains
-    assert suggested_gains == [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 230.0, 260.0, 290.0, 300.0]
+    # The gaps are filled with planned gains, which respect the camera's gain steps.
+    assert suggested_gains == [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 210.0, 240.0, 270.0, 300.0]
 
 
 def test_dark_exposure_schedule_preserves_existing_script_behaviour():
@@ -1252,7 +1259,6 @@ def test_adjusted_execution_plan_is_validated_and_counted():
         'strategy': 'refresh',
         'method': 'sigmaclip',
         'frame_count': 12,
-        'temperature_source': 'auto',
         'config_signature': plan.config_signature,
         'groups': [{
             'id': source_group['id'],
@@ -1271,7 +1277,6 @@ def test_adjusted_execution_plan_is_validated_and_counted():
 
     assert execution['target_count'] == 6
     assert execution['frame_count'] == 12
-    assert execution['temperature_source'] == 'auto'
     assert execution['groups'][0]['gains'] == [0.0, 100.0, 300.0]
     assert len(execution['plan_signature']) == 64
 
@@ -1461,7 +1466,7 @@ def test_temperature_series_uses_complete_night_plan_and_per_set_estimates():
     assert preview['strategy'] == 'custom'
     assert preview['capture_mode'] == 'temperature_series'
     assert preview['temperature_delta'] == 2.5
-    assert preview['estimate_scope'] == 'per_temperature_set'
+    assert preview['temperature_set_count'] is None
     assert preview['groups']
     assert all(group['capture_period'] == 'night' for group in preview['groups'])
     assert all(group['bitmax'] == group['bit_depth'] for group in preview['groups'])
@@ -1500,7 +1505,6 @@ def test_finite_temperature_series_estimates_the_complete_sweep():
     )
 
     assert finite['temperature_set_count'] == 4  # immediate, 15°C, 10°C, 8°C
-    assert finite['estimate_scope'] == 'complete_task'
     assert finite['estimated_seconds'] == per_set['estimated_seconds'] * 4
     assert finite['estimated_library_bytes'] == per_set['estimated_library_bytes'] * 4
 
@@ -1684,7 +1688,6 @@ def test_config_drift_expires_capture_task_before_workers_are_touched():
     assert reject_task_for_config_drift(stale, active_config_id=13) is True
     assert stale.expired is True
     assert stale.data['status'] == 'review_required'
-    assert stale.data['requires_review'] is True
     assert stale.data['capture_restored'] is True
     assert stale.data['progress']['phase'] == 'review_required'
     assert 'no dark frames were taken' in stale.data['error']
@@ -1852,17 +1855,12 @@ def test_remaining_time_weights_long_and_short_master_exposures():
 
     after_long_master = task_public_status(task)
 
-    assert after_long_master['remaining_seconds'] == 3530
-    assert after_long_master['remaining_seconds'] < 70 * 60
+    assert after_long_master['remaining_time'] == '0h 58m 50s'
 
     task.data['progress']['current_frame'] = 5
     midway_through_next_master = task_public_status(task)
 
-    assert midway_through_next_master['remaining_seconds'] == 3389
-    assert (
-        midway_through_next_master['remaining_seconds']
-        < after_long_master['remaining_seconds']
-    )
+    assert midway_through_next_master['remaining_time'] == '0h 56m 29s'
 
 
 def test_overall_progress_keeps_completed_details_across_capture_groups():
@@ -2059,10 +2057,10 @@ def test_flush_commits_database_before_deleting_files():
         bpm_model = _flush_model('IndiAllSkyDbBadPixelMapTable', [bpm_entry])
         session = _FakeSession()
 
-        result = flush_camera_library(
+        result = flush_library_batches(
             SimpleNamespace(session=session),
             (dark_model, bpm_model),
-            camera_id=1,
+            [{'camera_id': 1}],
         )
 
         assert session.committed is True
@@ -2088,10 +2086,10 @@ def test_flush_keeps_files_when_database_commit_fails():
         session = _FakeSession(fail_commit=True)
 
         with pytest.raises(RuntimeError, match='database commit failed'):
-            flush_camera_library(
+            flush_library_batches(
                 SimpleNamespace(session=session),
                 (dark_model, bpm_model),
-                camera_id=1,
+                [{'camera_id': 1}],
             )
 
         assert session.rolled_back is True
@@ -2183,6 +2181,7 @@ def test_frame_profile_fit_uses_current_structural_capture_profiles():
         binning=2,
         width=100,
         height=50,
+        origin=(8, 4),
     ),))
     frame = SimpleNamespace(
         camera_id=1,
@@ -2190,11 +2189,20 @@ def test_frame_profile_fit_uses_current_structural_capture_profiles():
         binning=2,
         width=100,
         height=50,
+        origin=None,
         active=False,
         exists=False,
     )
 
     assert frame_matches_plan_profile(plan, frame) is True
+    assert frame_matches_plan_profile(
+        plan,
+        SimpleNamespace(**{**frame.__dict__, 'origin': (8, 4)}),
+    ) is True
+    assert frame_matches_plan_profile(
+        plan,
+        SimpleNamespace(**{**frame.__dict__, 'origin': (0, 0)}),
+    ) is False
     assert frame_matches_plan_profile(
         plan,
         SimpleNamespace(**{**frame.__dict__, 'width': 101}),
@@ -2230,7 +2238,7 @@ def test_library_catalog_groups_cameras_profiles_layers_and_pairs():
 
     assert catalog['camera_count'] == 2
     assert catalog['entry_count'] == 6
-    assert catalog['size_bytes'] == 6 * 1024
+    assert catalog['size'] == '6.0 KiB'
     assert [camera['id'] for camera in catalog['cameras']] == [1, 2]
     current = catalog['cameras'][0]
     assert current['current'] is True
@@ -2240,12 +2248,14 @@ def test_library_catalog_groups_cameras_profiles_layers_and_pairs():
     assert len(current['profiles']) == 1
     assert len(current['profiles'][0]['layers']) == 2
     assert all(
-        layer['paired_set_count'] == 1
+        [master['paired'] for master in layer['master_sets']] == [True]
         for layer in current['profiles'][0]['layers']
     )
-    assert current['active_master_set_count'] == 1
-    assert current['inactive_master_set_count'] == 1
-    assert catalog['selection_batches'][0]['camera_id'] == 1
+    assert sorted(
+        (layer['active_master_set_count'], layer['inactive_master_set_count'])
+        for layer in current['profiles'][0]['layers']
+    ) == [(0, 1), (1, 0)]
+    assert catalog['active_selection_batches'][0]['camera_id'] == 1
     assert catalog['active_selection_batches'][0]['selection'] == {
         'dark_ids': [1],
         'bpm_ids': [2],
@@ -2276,7 +2286,7 @@ def test_library_catalog_reuses_prechecked_frame_sizes():
         frame_sizes={('dark', 1): 2048, ('bpm', 2): 1024},
     )
 
-    assert catalog['size_bytes'] == 3072
+    assert catalog['size'] == '3.0 KiB'
 
 
 def test_library_catalog_groups_nearby_legacy_temperatures_across_old_bucket_boundary():
@@ -2397,9 +2407,10 @@ def test_library_catalog_reports_active_inactive_and_mixed_master_sets():
     )
 
     library = catalog['cameras'][0]
-    assert library['active_master_set_count'] == 1
-    assert library['inactive_master_set_count'] == 1
-    assert library['mixed_master_set_count'] == 1
+    layer = library['profiles'][0]['layers'][0]
+    assert library['master_set_count'] == layer['master_set_count'] == 3
+    assert layer['active_master_set_count'] == 1
+    assert layer['inactive_master_set_count'] == 1
     assert library['inactive_selection'] == {
         'dark_ids': [2],
         'bpm_ids': [102, 103],
@@ -2543,11 +2554,10 @@ def test_flush_removes_only_explicitly_selected_records():
         bpm_model = _flush_model('IndiAllSkyDbBadPixelMapTable', [])
         session = _FakeSession()
 
-        result = flush_camera_library(
+        result = flush_library_batches(
             SimpleNamespace(session=session),
             (dark_model, bpm_model),
-            camera_id=1,
-            selection={'dark_ids': [1], 'bpm_ids': []},
+            [{'camera_id': 1, 'selection': {'dark_ids': [1], 'bpm_ids': []}}],
         )
 
         assert session.deleted == [selected_entry]
@@ -2654,12 +2664,10 @@ def test_flush_requires_a_fresh_selection_signature():
     session = _FakeSession()
 
     with pytest.raises(DarkAutomationError, match='changed after preview'):
-        flush_camera_library(
+        flush_library_batches(
             SimpleNamespace(session=session),
             (dark_model, bpm_model),
-            camera_id=1,
-            selection=selection,
-            expected_signature=preview['signature'],
+            [{'camera_id': 1, 'selection': selection, 'selection_signature': preview['signature']}],
         )
 
     assert session.deleted == []
@@ -2813,12 +2821,14 @@ def test_builder_master_filenames_use_a_legacy_independent_namespace():
         automation_master_filename('legacy.fit')
 
 
-def test_interrupted_artifact_cleanup_preserves_only_complete_eligible_pairs(tmp_path):
+def test_interrupted_artifact_cleanup_discards_only_staged_masters_and_pending_files(tmp_path):
     darks_dir = tmp_path.joinpath('darks')
     darks_dir.mkdir()
-    scratch_dir = tmp_path.joinpath('indi-allsky-dark-source-abandoned')
+    scratch_dir = tmp_path.joinpath('indi-allsky-dark-automation-abandoned')
     scratch_dir.mkdir()
     scratch_dir.joinpath('source.fit').write_bytes(b'source')
+    cli_scratch_dir = tmp_path.joinpath('indi-allsky-dark-source-other-program')
+    cli_scratch_dir.mkdir()
 
     dark_model = _automation_model('IndiAllSkyDbDarkFrameTable')
     bpm_model = _automation_model('IndiAllSkyDbBadPixelMapTable')
@@ -2875,6 +2885,7 @@ def test_interrupted_artifact_cleanup_preserves_only_complete_eligible_pairs(tmp
     )
     orphan_path = master_path('bpm_automation_orphan.fit')
     legacy_orphan_path = master_path('dark_legacy_orphan.fit')
+    pending_path = master_path(pending_master_filename(41, 'dark_automation_pending.fit'))
     dark_model.query = _FakeQuery([
         valid_dark,
         inactive_dark,
@@ -2892,23 +2903,26 @@ def test_interrupted_artifact_cleanup_preserves_only_complete_eligible_pairs(tmp
     )
 
     assert result == {
-        'database_rows': 3,
-        'files': 4,
+        'database_rows': 2,
+        'files': 3,
         'temporary_directories': 1,
         'warnings': [],
     }
     assert session.committed is True
-    assert set(session.deleted) == {staged_dark, staged_bpm, incomplete_dark}
+    assert set(session.deleted) == {staged_dark, staged_bpm}
     assert Path(valid_dark.getFilesystemPath()).is_file()
     assert Path(valid_bpm.getFilesystemPath()).is_file()
     assert Path(inactive_dark.getFilesystemPath()).is_file()
     assert Path(inactive_bpm.getFilesystemPath()).is_file()
     assert not Path(staged_dark.getFilesystemPath()).exists()
     assert not Path(staged_bpm.getFilesystemPath()).exists()
-    assert not Path(incomplete_dark.getFilesystemPath()).exists()
-    assert not orphan_path.exists()
+    # Without its partner or library entry a master may still be restored.
+    assert Path(incomplete_dark.getFilesystemPath()).is_file()
+    assert orphan_path.is_file()
     assert legacy_orphan_path.is_file()
+    assert not pending_path.exists()
     assert not scratch_dir.exists()
+    assert cli_scratch_dir.is_dir()
 
 
 def test_interrupted_cleanup_keeps_files_when_database_cleanup_cannot_commit(tmp_path):
@@ -3099,20 +3113,17 @@ def test_exposure_overrides_are_part_of_the_plan_signature():
     assert build_dark_plan(shorter_state, capabilities, camera_id=1).exposures == (1.0, 2.0, 4.0, 6.0, 8.0, 10.0)
 
 
-def test_storage_estimate_includes_two_masters_and_temporary_frames():
-    storage = estimate_execution_storage(
-        [{
-            'width': 100,
-            'height': 50,
-            'bit_depth': 16,
-            'gains': [0, 100],
-            'exposures': [1, 5],
-        }],
-        frame_count=10,
-    )
+def test_storage_estimate_includes_a_dark_and_a_map_for_every_set():
+    group = {
+        'width': 100,
+        'height': 50,
+        'bit_depth': 16,
+        'gains': [0, 100],
+        'exposures': [1, 5],
+    }
 
-    assert storage['library_bytes'] > 100 * 50 * 2 * 2 * 4
-    assert storage['peak_bytes'] > storage['library_bytes']
+    assert estimate_library_bytes([group]) == 4 * 2 * int(100 * 50 * 2 * 1.05)
+    assert estimate_library_bytes([group, {**group, 'width': None}]) is None
 
 
 def test_unreported_temperature_can_still_match_uncooled_legacy_library():
@@ -3176,3 +3187,189 @@ def test_error_summary_surfaces_zero_master_validation_failure():
 def test_error_summary_keeps_plain_final_log_line_and_has_a_fallback():
     assert _log_error_summary('setup detail\ncamera process failed') == 'camera process failed'
     assert _log_error_summary('') == 'the camera process returned an error'
+
+
+# Values as cameras and configurations really use them
+
+def _plan(config, capabilities, camera_id=1):
+    state = build_effective_capture_state(config, capabilities)
+    return state, build_dark_plan(state, capabilities, camera_id=camera_id)
+
+
+def _request(config, capabilities, **changes):
+    """Submit the recommended plan the way the page does."""
+    state, plan = _plan(config, capabilities)
+    analysis = analyze_dark_plan(plan, (), temperature=20)
+    groups = [
+        {**group, **changes}
+        for group in execution_preview(analysis, 'rebuild')['groups']
+    ]
+    return normalize_execution_request(analysis, capabilities, state, {
+        'strategy': 'custom', 'config_signature': plan.config_signature, 'groups': groups,
+    })
+
+
+@pytest.mark.parametrize('configured,threshold_bits', ((10, 10), (12, 12), (14, 14), (16, 16), (0, 16)))
+def test_data_with_fewer_bits_is_expected_in_16_bit_files(configured, threshold_bits):
+    config = _config()
+    config['CCD_BIT_DEPTH'] = configured
+    execution = _request(config, _capabilities())
+    assert {group['bit_depth'] for group in execution['groups']} == {16}
+    # Bad pixels are still detected within the configured data range.
+    assert {group['bitmax'] for group in execution['groups']} == {threshold_bits}
+
+
+def test_eight_bit_images_keep_their_depth():
+    config = _config()
+    config['CCD_BIT_DEPTH'] = 8
+    _, plan = _plan(config, _capabilities())
+    assert {target.bit_depth for target in plan.targets} == {8}
+
+
+def test_masters_with_gains_rounded_down_by_capture_complete_the_plan():
+    config = _config(exposure_max=1)
+    for period in ('NIGHT', 'MOONMODE', 'DAY'):
+        config['CCD_CONFIG'][period].update(GAIN=2.01, BINNING=1)
+    _, plan = _plan(config, _capabilities(gain_step=0.01))
+    assert {target.gain for target in plan.targets} == {2.01}
+
+    def analyze(gain):
+        inventory = [frame for target in plan.targets for frame in _inventory_pair(target, gain=gain)]
+        return analyze_dark_plan(plan, inventory, temperature=20)
+
+    assert {coverage.status for coverage in analyze(2.009).target_coverages} == {COVERAGE_EXACT}
+    assert analyze(2.009).suggested_action == 'none'
+    assert analyze(2.0).suggested_action != 'none'
+
+
+def test_rounded_gains_also_close_the_gaps_of_a_gain_ladder():
+    config = _config(EXPOSURE_MODE_ISO_1_100, exposure_max=1)
+    config['CCD_CONFIG'].update(
+        NIGHT={'GAIN': 22, 'BINNING': 1}, MOONMODE={'GAIN': 8, 'BINNING': 1}, DAY={'GAIN': 1, 'BINNING': 1},
+    )
+    _, plan = _plan(config, _capabilities(gain_min=1, gain_max=22.2608, gain_step=0.001))
+    inventory = [
+        frame for target in plan.targets
+        for frame in _inventory_pair(target, gain=round(target.gain - 0.001, 3))
+    ]
+    assert analyze_dark_plan(plan, inventory, temperature=20).suggested_action == 'none'
+
+
+def test_missing_gains_respect_the_camera_gain_step():
+    config = _config(EXPOSURE_MODE_ISO_1_100, exposure_max=1)
+    config['CCD_CONFIG'].update(
+        NIGHT={'GAIN': 16, 'BINNING': 1}, MOONMODE={'GAIN': 16, 'BINNING': 1}, DAY={'GAIN': 1, 'BINNING': 1},
+    )
+    capabilities = _capabilities(gain_min=1, gain_max=16, gain_step=0.5, gain_step_is_quantum=True)
+    state, plan = _plan(config, capabilities)
+    analysis = analyze_dark_plan(plan, _inventory_pair(plan.targets[0], gain=5), temperature=20)
+    assert len(analysis.suggested_targets) > 3
+    assert all((target.gain * 2).is_integer() for target in analysis.suggested_targets)
+    execution = normalize_execution_request(analysis, capabilities, state, {
+        'strategy': 'complete', 'config_signature': plan.config_signature,
+    })
+    assert execution['target_count'] == len(analysis.suggested_targets)
+
+
+@pytest.mark.parametrize('configured', (22.2608, 30))
+def test_gain_limit_with_many_decimals_stays_within_the_camera_range(configured):
+    config = _config(exposure_max=1)
+    config['CCD_CONFIG']['NIGHT']['GAIN'] = configured
+    execution = _request(config, _capabilities(gain_min=1, gain_max=22.2608, gain_step=0.001))
+    assert max(gain for group in execution['groups'] for gain in group['gains']) == 22.26
+
+
+@pytest.mark.parametrize('moon_gain,moon_binning,exposure_mode,expected', (
+    (120, 2, EXPOSURE_MODE_DB_1_10, 120),
+    (120, 1, EXPOSURE_MODE_DB_1_10, 200),  # covered by the night masters
+    (260, 1, EXPOSURE_MODE_DB_1_10, 260),
+    (260, 2, 'exposure_legacy_autogain', 200),  # always uses the night limit
+))
+def test_moon_mode_uses_the_gain_limit_of_its_exposure_controller(moon_gain, moon_binning, exposure_mode, expected):
+    config = _config(exposure_mode)
+    config['CCD_CONFIG']['NIGHT']['GAIN'] = 200
+    config['CCD_CONFIG']['MOONMODE'].update(GAIN=moon_gain, BINNING=moon_binning)
+    state, _ = _plan(config, _capabilities())
+    limits = {profile.name: max(profile.gain_values or (profile.gain_max, )) for profile in state.profiles}
+    assert limits == {'night': 200, 'day': 200, 'moon': expected}
+
+
+def test_iso_exposure_mode_explains_why_gain_zero_cannot_be_used():
+    with pytest.raises(ValueError, match='cannot use a gain of 0'):
+        _plan(_config(EXPOSURE_MODE_ISO_1_100), _capabilities())
+
+
+@pytest.mark.parametrize('exposure,accepted', ((1, True), (8, True), (0.5, False), (7.5, False), (9, False)))
+def test_exposures_that_the_library_cannot_store_are_refused_before_capture(exposure, accepted):
+    config = _config(exposure_max=7.5)
+    if accepted:
+        assert _request(config, _capabilities(), exposures=[exposure])['groups'][0]['exposures'] == [exposure]
+    else:
+        with pytest.raises(DarkAutomationError, match='whole seconds|exceeds'):
+            _request(config, _capabilities(), exposures=[exposure])
+
+
+def test_longest_exposure_of_a_camera_with_a_fractional_limit():
+    config = _config(exposure_max=15)
+    capabilities = replace(_capabilities(), exposure_max=11.76)
+    execution = _request(config, capabilities)
+    group = execution['groups'][0]
+    assert max(group['exposures']) == 11.76
+    # The stored master with 12 seconds is accepted and completes the plan.
+    frame = SimpleNamespace(
+        binmode=group['binning'], bitdepth=16, width=group['width'], height=group['height'],
+        gain=group['gains'][0], exposure=12,
+    )
+    assert _frame_matches_approved_target(frame, group) is True
+    _, plan = _plan(config, capabilities)
+    inventory = [
+        frame for target in plan.targets
+        for frame in _inventory_pair(target, exposure=stored_dark_exposure(target.exposure))
+    ]
+    assert analyze_dark_plan(plan, inventory, temperature=20).suggested_action == 'none'
+
+
+def test_masters_of_another_sensor_position_do_not_count():
+    capabilities = replace(_capabilities(), frame_x=100, frame_y=50)
+    _, plan = _plan(_config(exposure_max=1), capabilities)
+
+    def action(origin):
+        inventory = [
+            replace(frame, origin=origin)
+            for target in plan.targets for frame in _inventory_pair(target)
+        ]
+        return analyze_dark_plan(plan, inventory, temperature=20).suggested_action
+
+    assert action((100, 50)) == 'none'
+    assert action(None) == 'none'  # entries of older versions
+    assert action((0, 0)) == 'rebuild'
+
+
+def test_new_masters_do_not_retire_those_of_another_sensor_position():
+    def master(origin):
+        return SimpleNamespace(
+            bitdepth=16, exposure=10, gain=100, binmode=1, width=8, height=6, temp=10.0,
+            data={'frame_origin': origin and {'x': origin[0], 'y': origin[1]}},
+        )
+
+    assert _frames_equivalent(master((8, 4)), master((8, 4)), 5) is True
+    assert _frames_equivalent(master((8, 4)), master(None), 5) is True
+    assert _frames_equivalent(master((8, 4)), master((0, 0)), 5) is False
+
+
+@pytest.mark.parametrize('interface,image_type,planes', (
+    ('indi', 'jpg', 1),
+    ('libcamera_imx477', 'dng', 1),
+    ('libcamera_imx477', 'jpg', 3),
+    ('mqtt_imx477', 'png', 3),
+    ('pycurl_camera', 'jpg', 3),
+))
+def test_storage_estimate_counts_the_color_planes(interface, image_type, planes):
+    config = _config(exposure_max=1)
+    config.update(CAMERA_INTERFACE=interface, LIBCAMERA={
+        'IMAGE_FILE_TYPE': image_type, 'IMAGE_FILE_TYPE_DAY': image_type,
+    })
+    group = _request(config, _capabilities())['groups'][0]
+    assert group['planes'] == planes
+    size = estimate_library_bytes([group])
+    assert size == planes * estimate_library_bytes([{**group, 'planes': 1}])

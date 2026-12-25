@@ -37,16 +37,18 @@ from .capture_state import CameraCapabilities
 from .capture_state import build_effective_capture_state
 from .capture_state import camera_geometry_from_ccd_info
 from .capture_state import record_binning_dimensions
+from .capture_state import restore_camera_geometry
 from .capture_state import validate_captured_geometry
 from .dark_validation import dark_adu_maximum
 from .dark_validation import validate_dark_master_data
 from .dark_fits import set_master_fits_metadata
-from .temperature import TEMPERATURE_SOURCE_AUTO
-from .temperature import TEMPERATURE_SOURCE_CAMERA
-from .temperature import TEMPERATURE_SOURCE_SCRIPT
+from .temperature import CoolingError
 from .temperature import master_capture_temperature
 from .temperature import resolve_temperature
 from .temperature import usable_temperature
+from .temperature import wait_for_cooling
+from .dark_library import DEFAULT_TEMPERATURE_RANGE
+from .dark_library import capability_origin
 
 from .flask import create_app
 from .flask import db
@@ -105,6 +107,9 @@ def _falling_temperature_thresholds(
     return tuple(thresholds)
 
 
+MAX_REJECTED_IMAGES = 5
+
+
 class IndiAllSkyDarks(object):
 
     def __init__(self):
@@ -151,6 +156,7 @@ class IndiAllSkyDarks(object):
         self._progress_planned_temperature_sets = None
         self._progress_temperature_set_started_utc = None
         self._progress_activated_master_files = 0
+        self._progress_retired_master_files = 0
         self._progress_resolved_width = None
         self._progress_resolved_height = None
 
@@ -215,9 +221,7 @@ class IndiAllSkyDarks(object):
 
 
         self.sensors_temp_av = Array('f', [0.0 for x in range(60)])
-        # NaN distinguishes an unread configured sensor from a legitimate 0°C
-        # reading while the dark-capture sensor worker is starting.
-        self.sensors_user_av = Array('f', [float('nan') for x in range(110)])
+        self.sensors_user_av = Array('f', [0.0 for x in range(110)])
 
 
         # These shared values are to indicate when the camera is in night/moon modes
@@ -497,16 +501,36 @@ class IndiAllSkyDarks(object):
         ):
             changes.append('camera settings')
 
-        if not changes:
-            return
+        if changes:
+            self._require_plan_review(changes)
 
+
+    def _require_plan_review(self, changes):
+        if (
+                self._progress_completed_master_details
+                or self.automation_manifest.get('completed_master_sets')
+        ):
+            outcome = 'completed master sets remain active.'
+        else:
+            outcome = 'no dark frames were taken.'
         self._publish_progress(
             'review_required',
-            'Live {0:s} changed after the plan was prepared. Review the revised plan; no dark frames were taken.'.format(
+            'Live {0:s} changed after the plan was prepared. Review the revised plan; {1:s}'.format(
                 ', '.join(changes),
+                outcome,
             ),
         )
         raise DarkCapturePlanChanged(', '.join(changes))
+
+
+    def _validate_camera_identity(self, camera_metadata):
+        """Refuse another camera of the same model before its record is changed."""
+        expected_uuid = str(self.automation_manifest.get('expected_camera_uuid') or '')
+        if not self.automation_manifest.get('automation') or not expected_uuid:
+            return
+        camera = self._miscDb.findCamera(camera_metadata)
+        if camera is None or str(camera.uuid) != expected_uuid:
+            self._require_plan_review(['camera identity'])
 
 
     def _initialize(self):
@@ -632,6 +656,8 @@ class IndiAllSkyDarks(object):
             },
         }
 
+        self._validate_camera_identity(camera_metadata)
+
         db_camera = self._miscDb.addCamera(camera_metadata)
 
 
@@ -639,6 +665,13 @@ class IndiAllSkyDarks(object):
         self.indiclient.camera_id = db_camera.id
 
         self._validate_automation_preflight(live_capabilities)
+
+        if self.automation_manifest.get('automation') and self._camera_geometry is not None:
+            # Normal capture restores this if the process is killed.
+            self._miscDb.setState('DARK_CAPTURE_RESTORE', json.dumps({
+                'camera_name': self.camera_name,
+                'geometry': self._camera_geometry,
+            }))
 
 
         try:
@@ -1015,7 +1048,7 @@ class IndiAllSkyDarks(object):
         # do *NOT* start workers inside of a flask context
         # doing so will cause TLS/SSL problems connecting to databases
 
-        # sensor worker only need to stop the fan and dew heater
+        # sensor worker only needs to stop the fan and dew heater
         self._startSensorWorker()
         try:
             with app.app_context():
@@ -1037,7 +1070,7 @@ class IndiAllSkyDarks(object):
         # do *NOT* start workers inside of a flask context
         # doing so will cause TLS/SSL problems connecting to databases
 
-        # sensor worker only need to stop the fan and dew heater
+        # sensor worker only needs to stop the fan and dew heater
         self._startSensorWorker()
         try:
             with app.app_context():
@@ -1056,7 +1089,7 @@ class IndiAllSkyDarks(object):
         # do *NOT* start workers inside of a flask context
         # doing so will cause TLS/SSL problems connecting to databases
 
-        # sensor worker only need to stop the fan and dew heater
+        # sensor worker only needs to stop the fan and dew heater
         self._startSensorWorker()
         try:
             with app.app_context():
@@ -1089,10 +1122,17 @@ class IndiAllSkyDarks(object):
             restore_error = e
             logger.exception('Unable to restore the camera frame and binning: %s', str(e))
 
-        try:
-            self.indiclient.disableCcdCooler()
-        except Exception as e:
-            logger.error('Unable to disable the CCD cooler: %s', str(e))
+        if (
+                self.automation_manifest.get('keep_cooler')
+                and not active_exception
+                and restore_error is None
+        ):
+            logger.info('Leaving the CCD cooler on for the next capture group')
+        else:
+            try:
+                self.indiclient.disableCcdCooler()
+            except Exception as e:
+                logger.error('Unable to disable the CCD cooler: %s', str(e))
 
         try:
             self.indiclient.disconnectServer()
@@ -1109,7 +1149,7 @@ class IndiAllSkyDarks(object):
         # do *NOT* start workers inside of a flask context
         # doing so will cause TLS/SSL problems connecting to databases
 
-        # sensor worker only need to stop the fan and dew heater
+        # sensor worker only needs to stop the fan and dew heater
         self._startSensorWorker()
         try:
             with app.app_context():
@@ -1242,12 +1282,7 @@ class IndiAllSkyDarks(object):
 
 
     def _read_temperature_series_value(self):
-        wait_for_sensor = bool(
-            self.automation_manifest.get('automation')
-            and self.automation_manifest.get('temperature_source', TEMPERATURE_SOURCE_AUTO)
-            != TEMPERATURE_SOURCE_CAMERA
-        )
-        deadline = time.monotonic() + (30.0 if wait_for_sensor else 0.0)
+        deadline = time.monotonic() + (30.0 if self.automation_manifest.get('automation') else 0.0)
         while True:
             self._pre_temperature_action()
             current_temperature = usable_temperature(self.getCcdTemperature())
@@ -1256,17 +1291,20 @@ class IndiAllSkyDarks(object):
                 return current_temperature
             if time.monotonic() >= deadline:
                 raise RuntimeError(
-                    'Temperature-series dark capture requires a usable selected temperature source'
+                    'Temperature-series dark capture requires a usable camera temperature'
                 )
             self._check_shutdown()
             self._publish_progress(
                 'temperature_wait',
-                'Waiting for the selected temperature sensor to report a usable reading.',
+                'Waiting for a usable camera temperature.',
             )
             time.sleep(1.0)
 
 
     def _revalidate_temperature_series_plan(self):
+        # The previous temperature set can end with a binned frame, which is
+        # not the camera state that the plan was made for.
+        self._restore_camera_geometry()
         with app.app_context():
             self.config = IndiAllSkyConfig().config
         live_ccd_info = self.indiclient.getCcdInfo()
@@ -1356,7 +1394,7 @@ class IndiAllSkyDarks(object):
         self._progress_completed_master_sets = total_master_sets
         self._publish_progress(
             'temperature_set_complete',
-                'Temperature set {0:d} captured and activated.'.format(
+            'Temperature set {0:d} captured and activated.'.format(
                 temperature_set,
             ),
         )
@@ -1501,12 +1539,12 @@ class IndiAllSkyDarks(object):
             'temperature_set_started_utc': self._progress_temperature_set_started_utc,
             'completed_temperature_sets': self._progress_completed_temperature_sets,
             'activated_master_files': self._progress_activated_master_files,
+            'retired_master_files': self._progress_retired_master_files,
             'resolved_width': self._progress_resolved_width,
             'resolved_height': self._progress_resolved_height,
             'capture_profile': self.capture_profile,
             'current_frame': current_frame,
             'current_frame_count': self.count,
-            'updated_utc': datetime.now().astimezone().isoformat(),
         }
         self.progress_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary_name = None
@@ -1530,43 +1568,13 @@ class IndiAllSkyDarks(object):
                     pass
 
 
+    def report_failure(self, error):
+        """Give the controller the cause instead of the last line of the log."""
+        self._publish_progress('failed', str(error) or type(error).__name__)
+
+
     def _restore_camera_geometry(self):
-        geometry = self._camera_geometry
-        if geometry is None:
-            return
-
-        set_frame = getattr(self.indiclient, 'setCcdFrame', None)
-        if not callable(set_frame):
-            return
-
-        # Restore the unbinned frame first. Some INDI drivers crop the active
-        # ROI while changing binning and keep that cropped ROI afterwards.
-        self.indiclient.setCcdBinning((1, 1))
-        set_frame(
-            geometry['x'],
-            geometry['y'],
-            geometry['width'],
-            geometry['height'],
-        )
-        self.indiclient.setCcdBinning(geometry['binning'])
-
-        get_frame = getattr(self.indiclient, 'getCcdFrame', None)
-        if not callable(get_frame):
-            return
-        frame_info = get_frame()
-        binning_info = self.indiclient.getCcdBinning()
-        restored_info = {
-            'CCD_FRAME': frame_info,
-            'BINNING_INFO': binning_info,
-        }
-        restored = camera_geometry_from_ccd_info(restored_info)
-        if restored != geometry:
-            raise RuntimeError(
-                'Camera geometry restoration failed: expected {0!r}, received {1!r}'.format(
-                    geometry,
-                    restored,
-                )
-            )
+        restore_camera_geometry(self.indiclient, self._camera_geometry)
 
 
     def _resolve_automation_geometry(self, image_width, image_height, requested_binning):
@@ -1603,6 +1611,70 @@ class IndiAllSkyDarks(object):
         )
         camera.data = camera_data
         db.session.commit()
+
+
+    def _prepare_cooling(self, target):
+        """Cool the sensor and confirm the result with its measured temperature."""
+        automation = bool(self.automation_manifest.get('automation'))
+        accept_within = float(
+            self.automation_manifest.get('temperature_range', DEFAULT_TEMPERATURE_RANGE)
+        )
+        initial = usable_temperature(self.indiclient.getCcdTemperature())
+
+        self.indiclient.enableCcdCooler()
+        accepted = self.indiclient.setCcdTemperature(target, sync=False)
+        if accepted is None or accepted is False:  # 0°C is a valid target
+            logger.error('CCD cooling is enabled, but the camera does not accept a target temperature')
+            if (
+                    automation
+                    and not self.automation_manifest.get('temperature_series')
+                    and initial is not None
+                    and abs(initial - target) > accept_within
+            ):
+                raise CoolingError(
+                    'Cooling to {0:g}°C is enabled, but the camera does not accept a target '
+                    'temperature (sensor: {1:0.1f}°C). Check the power supply of the cooler '
+                    'or turn off cooling in the configuration.'.format(target, initial)
+                )
+            return
+
+        def read():
+            if self.indiclient.disconnected:
+                raise CoolingError('The camera disconnected while it was cooling down.')
+            return self.indiclient.getCcdTemperature()
+
+        def progress(value):
+            self._progress_current_temperature = value
+            self._publish_progress(
+                'cooling',
+                'Waiting for the camera to cool to {0:g}°C (sensor: {1:s}).'.format(
+                    target,
+                    'no reading' if value is None else '{0:0.1f}°C'.format(value),
+                ),
+            )
+
+        # Switching on a QHY cooler selects 0°C, and a target equal to the
+        # current reading does not replace that. Send it again once it can.
+        reassert = None
+        if (
+                self.camera_server == 'indi_qhy_ccd'
+                and target != 0
+                and initial is not None
+                and abs(initial - target) < 0.05
+        ):
+            def reassert():
+                self.indiclient.setCcdTemperature(target, sync=False)
+
+        logger.warning('****** WAITING UP TO 20 MINUTES FOR TARGET TEMPERATURE ******')
+        temperature = wait_for_cooling(
+            read,
+            target,
+            self._sleep_interruptibly,
+            progress,
+            accept_within,
+            reassert=reassert,
+        )
+        logger.info('Sensor temperature after cooling: %0.1f', temperature)
 
 
     def _configure_target_profile(self):
@@ -1643,9 +1715,7 @@ class IndiAllSkyDarks(object):
         self.indiclient.configureCcdDevice(self.indi_config)
         self._restore_camera_geometry()
         if cooling_enabled:
-            self.indiclient.enableCcdCooler()
-            logger.warning('****** WAITING UP TO 20 MINUTES FOR TARGET TEMPERATURE ******')
-            self.indiclient.setCcdTemperature(cooling_temperature, sync=True, timeout=1200.0)
+            self._prepare_cooling(cooling_temperature)
         else:
             self.indiclient.disableCcdCooler()
             logger.warning('****** IF THE CCD COOLER WAS ENABLED, WAITING FOR THE SENSOR TO SETTLE ******')
@@ -1703,6 +1773,7 @@ class IndiAllSkyDarks(object):
                     )
                     self._progress_completed_master_details.append(dict(master_detail))
                 self._progress_activated_master_files += int(activation['activated'])
+                self._progress_retired_master_files += int(activation['deactivated'])
                 self._progress_completed_master_sets += 1
                 self._publish_progress(
                     'capturing',
@@ -1811,9 +1882,7 @@ class IndiAllSkyDarks(object):
             # take day darks with cooling enabled
             if self.config.get('CCD_COOLING_DAY'):
                 ccd_temp = self.config.get('CCD_TEMP_DAY', 35.0)
-                self.indiclient.enableCcdCooler()
-                logger.warning('****** WAITING UP TO 20 MINUTES FOR TARGET TEMPERATURE ******')
-                self.indiclient.setCcdTemperature(ccd_temp, sync=True, timeout=1200.0)
+                self._prepare_cooling(ccd_temp)
             else:
                 self.indiclient.disableCcdCooler()
                 logger.warning('****** IF THE CCD COOLER WAS ENABLED, YOU MAY CONSIDER STOPPING THIS UNTIL THE SENSOR HAS WARMED ******')
@@ -1908,9 +1977,7 @@ class IndiAllSkyDarks(object):
         # take night darks with cooling enabled
         if self.config.get('CCD_COOLING'):
             ccd_temp = self.config.get('CCD_TEMP', 15.0)
-            self.indiclient.enableCcdCooler()
-            logger.warning('****** WAITING UP TO 20 MINUTES FOR TARGET TEMPERATURE ******')
-            self.indiclient.setCcdTemperature(ccd_temp, sync=True, timeout=1200.0)
+            self._prepare_cooling(ccd_temp)
         else:
             self.indiclient.disableCcdCooler()
             logger.warning('****** IF THE CCD COOLER WAS ENABLED, YOU MAY CONSIDER STOPPING THIS UNTIL THE SENSOR HAS WARMED ******')
@@ -1946,8 +2013,10 @@ class IndiAllSkyDarks(object):
         )
         exposure_delay = float(exposure) if exposure_delay == 'exposure' else float(exposure_delay)
         if automation_capture:
+            # The controller removes its folder even if this process is killed.
             tmp_fit_dir = tempfile.TemporaryDirectory(
                 prefix='indi-allsky-dark-source-',
+                dir=self.automation_manifest.get('work_dir'),
             )
         else:
             # Preserve the legacy CLI's ordinary private temp directory.  The
@@ -1962,6 +2031,7 @@ class IndiAllSkyDarks(object):
         master_temperature = None
 
         i = 1
+        rejected_images = 0
         exposure_attempted = False
         while i <= self.count:
             self._check_shutdown()
@@ -2005,7 +2075,17 @@ class IndiAllSkyDarks(object):
                 hdulist = self._wait_for_image(exposure)
             except BadImage as e:
                 logger.error('Bad Image: %s', str(e))
+                rejected_images += 1
+                if automation_capture and rejected_images >= MAX_REJECTED_IMAGES:
+                    raise RuntimeError(
+                        'The camera returned {0:d} unreadable images in a row: {1:s}'.format(
+                            rejected_images,
+                            str(e),
+                        )
+                    ) from e
                 continue
+
+            rejected_images = 0
 
 
             hdulist[0].header['BUNIT'] = 'ADU'  # hack for ccdproc
@@ -2015,6 +2095,11 @@ class IndiAllSkyDarks(object):
             if len(hdulist[0].data.shape) == 3:
                 # RGB fits data
                 image_height, image_width = hdulist[0].data.shape[-2:]
+                if automation_capture and stacking_class is IndiAllSkyDarksSigmaClip:
+                    # Not every camera shows before the first image that it
+                    # delivers color planes.
+                    logger.warning('Sigma clipping does not support color images, using average stacking')
+                    stacking_class = IndiAllSkyDarksAverage
             else:
                 # Mono data
                 image_height, image_width = hdulist[0].data.shape[:2]
@@ -2119,6 +2204,15 @@ class IndiAllSkyDarks(object):
 
         full_dark_filename_p = self.darks_dir.joinpath(dark_filename)
         full_bpm_filename_p = self.darks_dir.joinpath(bpm_filename)
+        output_dark_p = full_dark_filename_p
+        output_bpm_p = full_bpm_filename_p
+        if automation_capture:
+            from .dark_automation import pending_master_filename
+
+            # Only a pair with library entries gets its final names.
+            task_id = self.automation_manifest.get('task_id')
+            output_dark_p = self.darks_dir.joinpath(pending_master_filename(task_id, dark_filename))
+            output_bpm_p = self.darks_dir.joinpath(pending_master_filename(task_id, bpm_filename))
 
 
         s = stacking_class(self.config, self.exposure_av, self.gain_av, self.binning_av)
@@ -2129,14 +2223,14 @@ class IndiAllSkyDarks(object):
         # build dark before BPM
         dark_adu_avg, dark_hot_pixel_count = s.stack(
             tmp_fit_dir_p,
-            full_dark_filename_p,
+            output_dark_p,
             exposure,
             image_bitpix,
             master_temperature=master_temperature,
         )
         bpm_adu_avg, bpm_hot_pixel_count = s.buildBadPixelMap(
             tmp_fit_dir_p,
-            full_bpm_filename_p,
+            output_bpm_p,
             exposure,
             image_bitpix,
             master_temperature=master_temperature,
@@ -2152,7 +2246,7 @@ class IndiAllSkyDarks(object):
             'binmode'    : self._expUtils.BINNING_CURRENT,
             'temp'       : master_temperature,
             'adu'        : bpm_adu_avg,
-            'fileSize'   : full_bpm_filename_p.stat().st_size,
+            'fileSize'   : output_bpm_p.stat().st_size,
             'height'     : image_height,
             'width'      : image_width,
         }
@@ -2161,6 +2255,7 @@ class IndiAllSkyDarks(object):
             'hot_pixels' : int(bpm_hot_pixel_count),
             'count'      : self.count,
             'method'     : str(s),
+            'frame_origin' : self._frame_origin(),
         }
 
 
@@ -2173,7 +2268,7 @@ class IndiAllSkyDarks(object):
             'binmode'    : self._expUtils.BINNING_CURRENT,
             'temp'       : master_temperature,
             'adu'        : dark_adu_avg,
-            'fileSize'   : full_dark_filename_p.stat().st_size,
+            'fileSize'   : output_dark_p.stat().st_size,
             'height'     : image_height,
             'width'      : image_width,
         }
@@ -2183,6 +2278,7 @@ class IndiAllSkyDarks(object):
             'hot_pixels' : int(dark_hot_pixel_count),
             #'method'     : stacking_class.__name__,
             'method'     : str(s),
+            'frame_origin' : self._frame_origin(),
         }
 
         automation_data = self._automation_frame_data(
@@ -2192,9 +2288,10 @@ class IndiAllSkyDarks(object):
             image_bitpix,
             image_width,
             image_height,
-            master_temperature,
         )
         if automation_data:
+            if stacking_class is IndiAllSkyDarksAverage:
+                automation_data['method'] = 'average'
             bpm_metadata['data']['dark_automation'] = automation_data
             dark_metadata['data']['dark_automation'] = automation_data
             staged_active = not bool(self.automation_manifest.get('stage_inactive'))
@@ -2254,6 +2351,8 @@ class IndiAllSkyDarks(object):
                 (dark_frame, bpm_frame),
                 self.automation_manifest,
             )
+            os.replace(output_bpm_p, full_bpm_filename_p)
+            os.replace(output_dark_p, full_dark_filename_p)
             db.session.commit()
             activation['master_detail'] = {
                 'capture_profile': str(self.capture_profile),
@@ -2269,7 +2368,12 @@ class IndiAllSkyDarks(object):
             }
         except BaseException:
             db.session.rollback()
-            for output_path in (full_dark_filename_p, full_bpm_filename_p):
+            for output_path in (
+                    output_dark_p,
+                    output_bpm_p,
+                    full_dark_filename_p,
+                    full_bpm_filename_p,
+            ):
                 try:
                     output_path.unlink()
                 except FileNotFoundError:
@@ -2283,6 +2387,12 @@ class IndiAllSkyDarks(object):
         return activation
 
 
+    def _frame_origin(self):
+        """Record which part of the sensor the masters belong to."""
+        origin = capability_origin(CameraCapabilities.from_ccd_info(self.ccd_info or {}))
+        return None if origin is None else {'x': origin[0], 'y': origin[1]}
+
+
     def _automation_frame_data(
             self,
             exposure,
@@ -2291,7 +2401,6 @@ class IndiAllSkyDarks(object):
             bit_depth,
             width,
             height,
-            master_temperature,
     ):
         manifest = self.automation_manifest
         if not manifest.get('automation'):
@@ -2313,9 +2422,7 @@ class IndiAllSkyDarks(object):
             'temperature_range': manifest.get('temperature_range'),
             'temperature_delta': manifest.get('temperature_delta'),
             'temperature_set': manifest.get('temperature_set'),
-            'temperature_source': manifest.get('temperature_source', TEMPERATURE_SOURCE_AUTO),
             'temperature_source_label': self._progress_temperature_source,
-            'captured_temperature': float(master_temperature),
             'eligibility': {
                 'state': 'staged' if staged else 'active',
                 'reason': 'capture_staging' if staged else 'capture_completed',
@@ -2395,42 +2502,23 @@ class IndiAllSkyDarks(object):
 
     def getCcdTemperature(self):
         camera_temp = self.indiclient.getCcdTemperature()
-        selected_source = str(
-            self.automation_manifest.get('temperature_source')
-            or TEMPERATURE_SOURCE_AUTO
-        )
-        sensor_values = {}
+        script_temp = None
 
-        if (
-                self.config.get('CCD_TEMP_SCRIPT')
-                and (
-                    selected_source == TEMPERATURE_SOURCE_SCRIPT
-                    or (
-                        selected_source == TEMPERATURE_SOURCE_AUTO
-                        and usable_temperature(camera_temp) is None
-                    )
-                )
-        ):
+        # query external temperature if defined
+        if self.config.get('CCD_TEMP_SCRIPT'):
             try:
-                sensor_values[TEMPERATURE_SOURCE_SCRIPT] = self.getExternalTemperature(
-                    self.config.get('CCD_TEMP_SCRIPT'),
-                )
+                script_temp = self.getExternalTemperature(self.config.get('CCD_TEMP_SCRIPT'))
             except TemperatureException as e:
                 logger.error('Exception querying external temperature: %s', str(e))
 
-        reading = resolve_temperature(
-            self.config,
-            camera_temperature=camera_temp,
-            sensor_values=sensor_values,
-            source=selected_source,
-        )
+        reading = resolve_temperature(camera_temp, script_temp)
 
         if reading is None:
             temp_val_f = float(camera_temp)
             self._progress_temperature_source = None
         else:
             temp_val_f = reading.value
-            self._progress_temperature_source = reading.source.label
+            self._progress_temperature_source = reading.label
 
         with self.sensors_temp_av.get_lock():
             self.sensors_temp_av[constants.SENSOR_TEMP_CCD_TEMP] = temp_val_f
@@ -2575,7 +2663,7 @@ class IndiAllSkyDarks(object):
 
 
         # turn off dew heater
-        # an inverted dew heater will be ACTIVE by default, initilize dew heater and then turn it off
+        # an inverted dew heater will be ACTIVE by default, initialize dew heater and then turn it off
         if self.config['DEW_HEATER']['CLASSNAME']:
             logger.warning('Disabling DEW HEATER')
 
@@ -2890,6 +2978,9 @@ class IndiAllSkyDarksSigmaClip(IndiAllSkyDarksProcessor):
 
         start = time.time()
 
+        # Differences between unsigned integers wrap around, clipping needs floating point
+        working_type = numpy.float64 if image_bitpix == 32 else numpy.float32
+
         try:
             combined_dark = ccdproc.combine(
                 dark_images_files,
@@ -2898,8 +2989,8 @@ class IndiAllSkyDarksSigmaClip(IndiAllSkyDarksProcessor):
                 sigma_clip_low_thresh=5,
                 sigma_clip_high_thresh=5,
                 sigma_clip_func=numpy.ma.median,
-                signma_clip_dev_func=mad_std,
-                dtype=numpy_type,
+                sigma_clip_dev_func=mad_std,
+                dtype=working_type,
                 mem_limit=350000000,
             )
         except ValueError as e:
@@ -2909,6 +3000,12 @@ class IndiAllSkyDarksSigmaClip(IndiAllSkyDarksProcessor):
 
         elapsed_s = time.time() - start
         logger.info('Exposure sigma clip stacked in %0.4f s', elapsed_s)
+
+
+        validate_dark_master_data(combined_dark.data)
+
+        if numpy_type != numpy.float32:
+            combined_dark.data = numpy.rint(combined_dark.data).astype(numpy_type)
 
 
         combined_dark.meta['combined'] = True
@@ -2951,3 +3048,4 @@ class IndiAllSkyDarksSigmaClip(IndiAllSkyDarksProcessor):
 
 
         return dark_adu_avg, hot_pixel_count
+

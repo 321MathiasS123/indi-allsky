@@ -16,6 +16,7 @@ import traceback
 
 import ephem
 
+from multiprocessing import Event
 from multiprocessing import Process
 #from threading import Thread
 
@@ -29,7 +30,7 @@ from .capture_watchdog import CaptureTimeoutError, FrameArrivalQueue, FrameDeadl
 from .utils import IndiAllSkyDateCalcs
 from .utils import IndiAllSkyExposureUtils
 from .capture_state import CameraCapabilities
-from .capture_state import build_effective_capture_state
+from .capture_state import restore_camera_geometry
 from .capture_control import drain_worker_control_queue
 from .gain import gain_limits, quantize_gain
 
@@ -52,6 +53,7 @@ from .flask import db
 from .flask.miscDb import miscDb
 
 from sqlalchemy.orm.exc import MultipleResultsFound
+from sqlalchemy.orm.exc import NoResultFound
 
 
 app = create_app()
@@ -236,6 +238,8 @@ class CaptureWorker(Process):
 
         self.name = 'Capture-{0:d}'.format(idx)
 
+        self.camera_ready = Event()  # set when the camera is initialized
+
         self.config = config
         self.error_q = error_q
         self.capture_q = capture_q
@@ -413,6 +417,11 @@ class CaptureWorker(Process):
             self._initialize()
 
             self._pre_run_tasks()
+
+            # initial exposures and settings can change the frame again
+            self._restoreDarkCaptureGeometry(finished=True)
+
+            self.camera_ready.set()
 
 
         next_frame_time = time.time()  # start immediately
@@ -664,10 +673,10 @@ class CaptureWorker(Process):
                         if frame_delta < -1:
 
                             if self.config['CAMERA_INTERFACE'].startswith('pycurl'):
-                                ### camera does not obey expsoure values
+                                ### camera does not obey exposure values
                                 pass
                             elif self.config['CAMERA_INTERFACE'] == 'indi_passive':
-                                ### camera does not obey expsoure values
+                                ### camera does not obey exposure values
                                 pass
                             else:
                                 logger.error('%0.6fs EXPOSURE RECEIVED IN %0.3fs.  POSSIBLE CAMERA PROBLEM.', self._expUtils.EXPOSURE_CURRENT, frame_elapsed)
@@ -1058,6 +1067,8 @@ class CaptureWorker(Process):
         # configuration needs to be performed before getting CCD_INFO
         self.indiclient.configureCcdDevice(self.indi_config)  # night config by default
 
+        self._restoreDarkCaptureGeometry()
+
 
         # Get Properties
         #ccd_properties = self.indiclient.getCcdDeviceProperties()
@@ -1172,9 +1183,7 @@ class CaptureWorker(Process):
 
 
         camera_capabilities = CameraCapabilities.from_ccd_info(ccd_info)
-        effective_capture_state = build_effective_capture_state(self.config, camera_capabilities)
         camera_metadata['data']['camera_capabilities'] = camera_capabilities.to_dict()
-        camera_metadata['data']['effective_capture_state'] = effective_capture_state.to_dict()
 
 
         # virtualsky
@@ -1694,6 +1703,33 @@ class CaptureWorker(Process):
         self.upload_q.put({'task_id' : upload_task.id})
 
 
+    def _restoreDarkCaptureGeometry(self, finished=False):
+        """Undo the frame and binning of a dark capture that could not do so itself."""
+        try:
+            restore = json.loads(self._miscDb.getState('DARK_CAPTURE_RESTORE'))
+        except (NoResultFound, TypeError, ValueError):
+            return
+
+        if restore.get('camera_name') != self.camera_name:
+            return  # keep it for the camera it belongs to
+
+        try:
+            restore_camera_geometry(self.indiclient, restore['geometry'])
+        except Exception as e:
+            # Images with a wrong frame are visible and can be fixed. A worker
+            # that never starts again cannot.
+            logger.error('Unable to restore the camera frame after dark capture: %s', str(e))
+            self._miscDb.addNotification(
+                NotificationCategory.CAMERA,
+                'dark_capture_restore',
+                'The camera frame could not be restored after dark capture. Restart the camera and check the image size.',
+                expire=timedelta(hours=24),
+            )
+
+        if finished:
+            self._miscDb.removeState('DARK_CAPTURE_RESTORE')
+
+
     def _pre_run_tasks(self):
         # Tasks that need to be run before the main program loop
 
@@ -1738,9 +1774,8 @@ class CaptureWorker(Process):
         temp_c = self.indiclient.getCcdTemperature()
 
 
-        # Preserve a real camera reading. The external script is a fallback for
-        # cameras and interfaces that do not report a usable temperature.
-        if temp_c < -100.0 and self.config.get('CCD_TEMP_SCRIPT'):
+        # query external temperature if defined
+        if self.config.get('CCD_TEMP_SCRIPT'):
             try:
                 ext_temp_c = self.getExternalTemperature(self.config.get('CCD_TEMP_SCRIPT'))
                 temp_c = ext_temp_c
@@ -1767,6 +1802,17 @@ class CaptureWorker(Process):
 
 
     def getExternalTemperature(self, script_path):
+        """Run the temperature script and return its reading as a float.
+
+        The script receives an output filename in the TEMP_JSON environment
+        variable and must write a JSON object with a "temp" value there.
+
+        Raises TemperatureException if the script is not a file, is empty, is not
+        readable and executable, fails to launch, exits non-zero or runs longer
+        than three seconds, or if its output is missing, unreadable, not valid
+        JSON, lacks "temp" or has a non-numeric string value. Other unsupported
+        value types may raise TypeError.
+        """
         temp_script_p = Path(script_path)
 
         logger.info('Running external script for temperature: %s', temp_script_p)
@@ -2525,7 +2571,7 @@ class CaptureWorker(Process):
 
         logger.warning('Disabling NTP time sync')
         manager.SetNTP(False, False)  # disable time sync
-        time.sleep(5.0)  # give enough time for time sync to diable
+        time.sleep(5.0)  # give enough time for time sync to disable
 
         r2 = manager.SetTime(epoch_msec, False, False)
 
@@ -2782,3 +2828,4 @@ class CaptureWorker(Process):
 
         for x, label in enumerate(temp_label_list[:50]):  # limit to 50
             self.SENSOR_SLOTS[x + 80][1] = '{0:s}'.format(label)
+

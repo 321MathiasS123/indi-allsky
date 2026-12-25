@@ -895,6 +895,20 @@ class IndiClient(PyIndi.BaseClient):
 
         ### Configure Device Properties
         for k, v in indi_config.get('PROPERTIES', {}).items():
+            if (
+                    k == 'READ_MODE'
+                    and device == self.ccd_device
+                    and device.getDriverExec() == 'indi_qhy_ccd'
+            ):
+                # The QHY driver sets up the camera again even if the read mode
+                # does not change, which can crop the frame after a binned one.
+                current = {
+                    item.getName(): item.getValue()
+                    for item in self.get_control(device, k, 'number')
+                }
+                if all(current.get(name) == float(value) for name, value in v.items()):
+                    continue
+
             logger.info('Setting property (number) %s', k)
             self.set_number(device, k, v)
 
@@ -1481,6 +1495,23 @@ class IndiClient(PyIndi.BaseClient):
         }
 
 
+        if isinstance(self.ccd_device, FakeIndiCcd):
+            # libcamera, mqtt, pycurl and test cameras have no INDI binning
+            # control. They apply the shared bin value to every exposure.
+            binning = int(self.binning)
+            if binning < 1:
+                binning = int(self.ccd_device.min_binning or 1)  # no exposure yet
+            return {
+                'current' : binning,
+                'horizontal' : binning,
+                'vertical' : binning,
+                'min'     : self.ccd_device.min_binning,
+                'max'     : self.ccd_device.max_binning,
+                'step'    : 1,
+                'format'  : '',
+            }
+
+
         if indi_exec in [
             'indi_gphoto_ccd',
             'indi_canon_ccd',
@@ -1505,8 +1536,9 @@ class IndiClient(PyIndi.BaseClient):
             'current' : horizontal.getValue(),
             'horizontal' : horizontal.getValue(),
             'vertical' : vertical.getValue(),
-            'min'     : horizontal.min,
-            'max'     : horizontal.max,
+            # one bin value is always applied to both axes
+            'min'     : max(horizontal.min, vertical.min),
+            'max'     : min(horizontal.max, vertical.max),
             'step'    : horizontal.step,
             'format'  : horizontal.format,
         }
@@ -1912,4 +1944,5 @@ class IndiClient(PyIndi.BaseClient):
         control = control if control else self.get_control(device, control_name, control_type)
 
         return [get_dict(c) for c in control]
+
 

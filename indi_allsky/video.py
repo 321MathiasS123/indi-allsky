@@ -3054,7 +3054,7 @@ class VideoWorker(Process):
             mask_processor.rotate_angle()
 
 
-            # verticle flip
+            # vertical flip
             mask_processor.flip_v()
 
 

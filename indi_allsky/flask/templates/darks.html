@@ -42,33 +42,20 @@
 .dark-table-wrap {
     width: 100%;
     overflow-x: auto;
-    background-color: var(--color-base-100);
-}
-
-.dark-table-heading {
-    background-color: var(--color-base-300);
-    background-color: color-mix(in oklab, var(--color-base-300) 60%, var(--color-base-100));
 }
 
 .dark-library-health-grid {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 0.5rem;
 }
 
 .dark-library-quick-filter {
     height: auto;
-    min-height: 3.25rem;
     justify-content: flex-start;
     align-items: flex-start;
     padding: 0.625rem 0.75rem;
     text-align: left;
     white-space: normal;
-}
-
-.dark-library-quick-filter[aria-pressed="true"] {
-    border-color: var(--color-primary);
-    background-color: color-mix(in oklab, var(--color-primary) 12%, transparent);
 }
 
 .dark-partner-link {
@@ -150,7 +137,7 @@
 
 #dark-exposure-delay-control,
 #dark-capture-controls label.tw\:form-control,
-#dark-temperature-workflow label.tw\:form-control {
+#dark-temperature-workflow .tw\:form-control {
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -158,17 +145,17 @@
 
 #dark-capture-controls label.tw\:form-control > .tw\:label-text,
 #dark-capture-controls label.tw\:form-control > .tw\:label-text-alt,
-#dark-temperature-workflow label.tw\:form-control > .tw\:label-text,
-#dark-temperature-workflow label.tw\:form-control > .tw\:label-text-alt {
+#dark-temperature-workflow .tw\:form-control > .tw\:label-text,
+#dark-temperature-workflow .tw\:form-control > .tw\:label-text-alt {
     display: block;
 }
 
 #dark-capture-controls label.tw\:form-control > .tw\:select,
 #dark-capture-controls label.tw\:form-control > .tw\:input,
 #dark-capture-controls label.tw\:form-control > .tw\:join,
-#dark-temperature-workflow label.tw\:form-control > .tw\:select,
-#dark-temperature-workflow label.tw\:form-control > .tw\:input,
-#dark-temperature-workflow label.tw\:form-control > .tw\:join {
+#dark-temperature-workflow .tw\:form-control > .tw\:select,
+#dark-temperature-workflow .tw\:form-control > .tw\:input,
+#dark-temperature-workflow .tw\:form-control > .tw\:join {
     width: 100%;
     min-width: 0;
 }
@@ -176,35 +163,14 @@
 .dark-builder-step {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
     min-width: 0;
     max-width: 100%;
-    padding: 1.25rem;
-    border: 1px solid var(--color-base-300);
-    border-radius: var(--dark-tool-radius);
-    background-color: var(--color-base-100);
 }
 
 .dark-builder-step-header {
     display: flex;
     align-items: flex-start;
-    gap: 0.75rem;
     min-width: 0;
-}
-
-.dark-builder-step-marker {
-    display: inline-flex;
-    width: 2rem;
-    height: 2rem;
-    flex: 0 0 2rem;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-base-300);
-    border-radius: var(--dark-tool-radius);
-    color: var(--color-base-content);
-    background-color: var(--color-base-200);
-    font-size: 0.875rem;
-    font-weight: 700;
 }
 
 .dark-builder-step-heading {
@@ -212,18 +178,13 @@
 }
 
 .dark-builder-step-eyebrow {
-    color: var(--dark-muted);
-    font-size: 0.625rem;
     font-weight: 700;
-    letter-spacing: 0.08em;
     line-height: 1.25;
     text-transform: uppercase;
 }
 
 .dark-builder-step-title {
-    margin-top: 0.25rem;
     color: var(--color-base-content);
-    font-size: 1.125rem;
     font-weight: 700;
     line-height: 1.35;
 }
@@ -231,7 +192,6 @@
 .dark-builder-step-copy {
     max-width: 64rem;
     margin-top: 0.25rem;
-    color: var(--dark-secondary);
     font-size: 0.875rem;
     line-height: 1.5;
 }
@@ -239,31 +199,15 @@
 .dark-recommendation-state {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
     min-width: 0;
-    padding: 1rem;
-    border: 1px solid var(--color-base-300);
-    border-left-width: 0.25rem;
-    border-radius: var(--dark-tool-radius);
-    background-color: var(--color-base-200);
 }
 
 .dark-recommendation-summary {
     border: 1px solid var(--color-base-300);
-    border-radius: var(--dark-tool-radius);
-    background-color: var(--color-base-100);
 }
 
 .dark-update-option {
     border: 1px solid var(--color-base-300);
-    border-radius: var(--dark-tool-radius);
-    background-color: var(--color-base-100);
-}
-
-.dark-update-option--selected {
-    border-color: color-mix(in oklab, var(--color-primary) 48%, var(--color-base-300));
-    background-color: color-mix(in oklab, var(--color-primary) 9%, var(--color-base-100));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-primary) 18%, transparent);
 }
 
 #dark-plan-groups {
@@ -301,20 +245,11 @@
     min-width: 0;
 }
 
-.dark-plan-groups-shell {
-    background-color: var(--color-base-100);
-}
-
 .dark-recommendation-summary {
     display: grid;
     grid-template-columns: 1fr;
     gap: 1px;
     overflow: hidden;
-    background-color: var(--color-base-300);
-}
-
-.dark-recommendation-summary-cell {
-    background-color: var(--color-base-100);
 }
 
 /* Match the ASI676 calibration tool's restrained visual language while the
@@ -338,20 +273,14 @@
 
 #dark-exposure-delay-control,
 #dark-capture-controls label.tw\:form-control,
-#dark-temperature-workflow label.tw\:form-control {
+#dark-temperature-workflow .tw\:form-control {
     height: 100%;
-    padding: 1rem;
     border: 1px solid var(--color-base-300);
-    border-radius: var(--dark-tool-radius);
-    background-color: var(--color-base-100);
 }
 
 .dark-progress-fact-grid {
-    gap: 1px;
     overflow: hidden;
     border: 1px solid var(--color-base-300);
-    border-radius: var(--dark-tool-radius);
-    background-color: var(--color-base-300);
 }
 
 .dark-progress-fact {
@@ -367,12 +296,6 @@
 
 #dark-cover-confirmation {
     color: var(--color-base-content);
-    border-color: color-mix(in oklab, var(--color-warning) 55%, var(--color-base-300));
-    background-color: color-mix(in oklab, var(--color-warning) 12%, var(--color-base-100));
-}
-
-#dark-cover-confirmation:hover {
-    background-color: color-mix(in oklab, var(--color-warning) 18%, var(--color-base-100));
 }
 
 #dark-camera-covered {
@@ -387,17 +310,6 @@
     color: var(--color-success-content) !important;
     background-color: var(--color-success) !important;
     border-color: var(--color-success) !important;
-}
-
-#dark-advisor-body .dark-advisor-action {
-    height: auto;
-    min-height: 2rem;
-    max-width: 100%;
-    padding-top: 0.375rem;
-    padding-bottom: 0.375rem;
-    white-space: normal;
-    text-align: center;
-    line-height: 1.2;
 }
 
 @media (max-width: 768px) {
@@ -748,11 +660,6 @@
     padding: 1rem !important;
 }
 
-#dark-advisor-body > .tw\:flex:first-child {
-    margin: -1rem -1rem 0;
-    padding: 1rem 1rem 0.75rem;
-}
-
 #dark-advisor-body > .tw\:flex:first-child,
 .dark-library-card-body > .tw\:border-b:first-child {
     position: relative;
@@ -921,18 +828,6 @@
     cursor: not-allowed;
 }
 
-.dark-builder-step-marker,
-.dark-builder-step-marker--danger {
-    width: 2.25rem;
-    height: 2.25rem;
-    flex-basis: 2.25rem;
-    border: 0;
-    border-radius: 9999px;
-    color: var(--dark-structural-content);
-    background-color: var(--dark-structural-strong);
-    box-shadow: 0 0 0 0.25rem color-mix(in oklab, var(--color-base-content) 10%, transparent);
-}
-
 .dark-builder-step-eyebrow {
     color: color-mix(in oklab, var(--color-base-content) 76%, transparent);
     font-size: 0.65rem;
@@ -950,7 +845,7 @@
 
 #dark-exposure-delay-control,
 #dark-capture-controls label.tw\:form-control,
-#dark-temperature-workflow label.tw\:form-control {
+#dark-temperature-workflow .tw\:form-control {
     padding: 0.75rem;
     border-color: var(--dark-outline);
     border-radius: var(--dark-field-radius);
@@ -1154,244 +1049,6 @@
     background-color: var(--color-base-200);
 }
 
-.dark-library-camera-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-.dark-library-camera,
-.dark-library-profile {
-    min-width: 0;
-    border-color: var(--dark-outline) !important;
-    border-radius: var(--dark-field-radius) !important;
-    background-color: var(--color-base-100);
-}
-
-.dark-library-camera[open],
-.dark-library-profile[open] {
-    box-shadow: var(--dark-shadow-sm);
-}
-
-.dark-library-camera > .tw\:collapse-title,
-.dark-library-profile > .tw\:collapse-title {
-    min-height: 0;
-}
-
-.dark-library-camera > .tw\:collapse-title {
-    padding: 0.875rem 2.75rem 0.875rem 1rem;
-}
-
-.dark-library-camera > .tw\:collapse-content {
-    padding: 0 1rem 1rem;
-}
-
-.dark-library-camera-summary,
-.dark-library-profile-summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1rem;
-    min-width: 0;
-}
-
-.dark-library-camera-stats,
-.dark-library-profile-stats {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.375rem;
-    min-width: 0;
-}
-
-.dark-library-camera-tools {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(15rem, 21rem);
-    align-items: start;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-}
-
-.dark-library-temperature-rule {
-    height: 100%;
-    padding: 0.75rem 0.875rem;
-    border: 1px solid var(--dark-outline);
-    border-left: 0.3rem solid var(--dark-structural-strong);
-    border-radius: var(--dark-field-radius);
-    background-color: var(--color-base-200);
-}
-
-.dark-library-cleanup {
-    border: 1px solid color-mix(in oklab, var(--color-error) 36%, var(--dark-outline));
-    border-radius: var(--dark-field-radius);
-    background-color: var(--color-base-100);
-}
-
-.dark-library-cleanup > summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    min-height: 2.5rem;
-    padding: 0.625rem 0.75rem;
-    color: var(--dark-error-text);
-    font-size: 0.75rem;
-    font-weight: 700;
-    cursor: pointer;
-    list-style: none;
-}
-
-.dark-library-cleanup > summary::-webkit-details-marker {
-    display: none;
-}
-
-.dark-library-cleanup > summary::after {
-    width: 0.45rem;
-    height: 0.45rem;
-    flex: 0 0 0.45rem;
-    border-right: 0.125rem solid currentColor;
-    border-bottom: 0.125rem solid currentColor;
-    content: "";
-    transform: rotate(45deg);
-    transition: transform 150ms ease;
-}
-
-.dark-library-cleanup[open] > summary::after {
-    transform: rotate(225deg);
-}
-
-.dark-library-cleanup-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0 0.75rem 0.75rem;
-}
-
-.dark-library-cleanup-actions .tw\:btn {
-    width: 100%;
-    height: auto;
-    min-height: 2rem;
-    justify-content: flex-start;
-    padding-top: 0.375rem;
-    padding-bottom: 0.375rem;
-    white-space: normal;
-    text-align: left;
-    line-height: 1.2;
-}
-
-.dark-library-profile > .tw\:collapse-title {
-    padding: 0.75rem 2.75rem 0.75rem 0.875rem;
-    background-color: color-mix(in oklab, var(--color-base-200) 68%, var(--color-base-100));
-}
-
-.dark-library-profile > .tw\:collapse-content {
-    padding: 0;
-}
-
-.dark-library-profile-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.75rem;
-    padding: 0.625rem 0.875rem;
-    border-top: 1px solid var(--dark-outline);
-    background-color: var(--color-base-100);
-}
-
-.dark-library-profile-actions .tw\:btn {
-    min-height: 2rem;
-}
-
-.dark-library-temperature-list {
-    border-top: 1px solid var(--dark-outline);
-}
-
-.dark-library-temperature-group {
-    background-color: color-mix(in oklab, var(--color-base-200) 60%, var(--color-base-100));
-}
-
-.dark-library-scope-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem);
-    align-items: start;
-    gap: 0.75rem;
-    min-width: 0;
-}
-
-.dark-library-scope-copy {
-    min-width: 0;
-}
-
-.dark-library-action-column {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.375rem;
-    min-width: 0;
-}
-
-.dark-library-action-column > .tw\:btn {
-    width: 100%;
-    height: auto;
-    min-height: 2rem;
-    justify-content: flex-start;
-    padding-top: 0.35rem;
-    padding-bottom: 0.35rem;
-    white-space: normal;
-    text-align: left;
-    line-height: 1.2;
-}
-
-.dark-library-temperature-group > .dark-library-scope-row > .dark-library-scope-copy {
-    padding-left: 0.75rem;
-    border-left-color: var(--dark-structural-strong) !important;
-    border-left-width: 0.25rem;
-}
-
-.dark-library-master-list {
-    overflow: hidden;
-    border-color: var(--dark-outline) !important;
-    border-radius: var(--dark-field-radius) !important;
-    background-color: var(--color-base-100);
-}
-
-.dark-library-master-list > .tw\:collapse-title {
-    min-height: 0;
-    padding: 0.625rem 2.5rem 0.625rem 0.75rem;
-}
-
-.dark-library-master-list > .tw\:collapse-content {
-    padding-right: 0.75rem;
-    padding-bottom: 0.75rem;
-    padding-left: 0.75rem;
-}
-
-.dark-library-master-help {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.625rem 0;
-    color: var(--dark-muted);
-    font-size: 0.75rem;
-}
-
-.dark-library-master-list-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem);
-    gap: 0.75rem;
-    padding: 0 0.5rem 0.375rem;
-    color: var(--dark-muted);
-    font-size: 0.625rem;
-    font-weight: 700;
-    letter-spacing: 0.075em;
-    text-transform: uppercase;
-}
-
-.dark-library-master-list-header > :last-child {
-    text-align: right;
-}
-
 .dark-library-master-row {
     padding: 0.5rem;
     border-radius: var(--dark-field-radius);
@@ -1406,14 +1063,6 @@
     box-shadow: inset 0 0 0 1px var(--dark-structural-strong);
 }
 
-.dark-library-master-choice {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.625rem;
-    min-width: 0;
-    cursor: pointer;
-}
-
 .dark-library-master-details {
     display: flex;
     flex-direction: column;
@@ -1421,17 +1070,11 @@
     min-width: 0;
 }
 
-.dark-library-master-primary,
-.dark-library-master-flags,
 .dark-library-master-buttons {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.375rem;
-}
-
-.dark-library-master-actions {
-    align-items: flex-end;
 }
 
 .dark-library-master-buttons {
@@ -1520,14 +1163,8 @@
     padding-bottom: calc(var(--dark-library-selection-height, 0px) + 2.5rem);
 }
 
-#dark-library-maintenance.dark-library-selection-active .dark-library-master-row,
-#dark-library-maintenance.dark-library-selection-active .dark-library-master-list-header {
+#dark-library-maintenance.dark-library-selection-active .dark-library-master-row {
     grid-template-columns: minmax(0, 1fr);
-}
-
-#dark-library-maintenance.dark-library-selection-active .dark-library-master-actions,
-#dark-library-maintenance.dark-library-selection-active .dark-library-master-list-header > :last-child {
-    display: none;
 }
 
 @container (max-width: 64rem) {
@@ -1553,40 +1190,12 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .dark-library-camera-summary,
-    .dark-library-profile-summary,
-    .dark-library-profile-actions {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    .dark-library-camera-stats,
-    .dark-library-profile-stats {
-        justify-content: flex-start;
-    }
-
-    .dark-library-camera-tools,
-    .dark-library-scope-row,
-    .dark-library-master-list-header {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .dark-library-master-list-header > :last-child {
-        display: none;
-    }
-
-    .dark-library-master-actions {
-        align-items: stretch;
-        padding-left: 2rem;
-    }
-
     .dark-library-master-buttons {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .dark-library-master-buttons .tw\:btn,
-    .dark-library-profile-actions .tw\:btn {
+    .dark-library-master-buttons .tw\:btn {
         width: 100%;
     }
 }
@@ -1641,7 +1250,6 @@
     border: 1px solid var(--dark-outline);
     border-left: 0.3rem solid var(--dark-structural-strong);
     border-radius: var(--dark-field-radius);
-    background-color: var(--color-base-200);
 }
 
 .dark-library-global-actions {
@@ -2283,6 +1891,7 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
             {% if dark_analysis.available %}
             {% set dark_library_empty = dark_analysis.stored_dark_count == 0 and dark_analysis.stored_bpm_count == 0 %}
             {% set dark_camera_temperature_unavailable = dark_analysis.temperature_reading and dark_analysis.temperature_reading.category == 'unavailable' %}
+            {% set dark_temperature_sensor = dark_analysis.temperature_reading.label if dark_analysis.temperature_reading else 'Waiting for the next image' %}
             {% if dark_config_requires_reload %}
             <div id="dark-config-reload-warning" class="tw:alert tw:alert-warning tw:items-start">
                 <i class="tw:icon-[lucide--refresh-cw] tw:w-5 tw:h-5 tw:mt-0.5 tw:shrink-0"></i>
@@ -2304,17 +1913,13 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                 </header>
 
                 <div class="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:gap-3 tw:min-w-0">
-                    <label class="tw:form-control tw:min-w-0">
+                    <div class="tw:form-control tw:min-w-0">
                         <span class="tw:label-text tw:text-xs tw:font-semibold tw:mb-1">Temperature sensor</span>
-                        <select id="dark-temperature-source" aria-label="Temperature sensor" class="tw:select tw:select-bordered tw:select-sm tw:w-full tw:max-w-full tw:min-w-0">
-                            {% for source in dark_temperature_sources %}
-                            <option value="{{ source.key }}" {% if source.key == dark_execution_preview.temperature_source %}selected{% endif %}>{% if source.key == 'auto' and dark_camera_temperature_unavailable %}No camera temperature sensor found{% else %}{{ source.label }}{% endif %}</option>
-                            {% endfor %}
-                        </select>
+                        <strong id="dark-temperature-source" class="tw:text-sm">{{ dark_temperature_sensor }}</strong>
                         <span id="dark-temperature-source-help" class="tw:label-text-alt tw:text-base-content/50 tw:mt-1 tw:leading-snug">
                             {% if dark_camera_temperature_unavailable %}The latest exposure reported no camera temperature. Masters use legacy no-sensor matching.{% elif dark_analysis.temperature_reading %}Using {{ dark_analysis.temperature_reading.label }} at {{ "%0.1f"|format(dark_analysis.temperature_reading.value) }}°C from the latest image.{% else %}Waiting for the next camera exposure to check for a temperature reading.{% endif %}
                         </span>
-                    </label>
+                    </div>
                     <label class="tw:form-control tw:min-w-0">
                         <span class="tw:label-text tw:text-xs tw:font-semibold tw:mb-1">Allowed temperature difference</span>
                         <div class="tw:join tw:max-w-xs">
@@ -2449,15 +2054,6 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                         A stored set may fall outside today’s recommendation after Config → Camera settings change. It is not damaged; the current profiles simply do not need it.
                     </p>
                 </div>
-                {% set selected_temperature_source = namespace(label='Automatic') %}
-                {% for source in dark_temperature_sources %}
-                    {% if source.key == dark_execution_preview.temperature_source %}
-                        {% set selected_temperature_source.label = source.label %}
-                    {% endif %}
-                {% endfor %}
-                {% if dark_camera_temperature_unavailable %}
-                    {% set selected_temperature_source.label = 'No camera temperature sensor found' %}
-                {% endif %}
                 <div class="tw:bg-base-200 tw:rounded-[var(--radius-box)] tw:p-3 tw:text-xs tw:text-base-content/70">
                     <div class="tw:text-[0.625rem] tw:font-bold tw:uppercase tw:tracking-wider tw:text-base-content/50 tw:mb-2">Inputs used</div>
                     <dl class="tw:grid tw:grid-cols-1 tw:sm:grid-cols-[minmax(9rem,auto)_minmax(0,1fr)] tw:gap-x-4 tw:gap-y-2">
@@ -2467,7 +2063,7 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                         </dd>
                         <dt class="tw:font-semibold tw:text-base-content">Builder settings</dt>
                         <dd>
-                            Sensor: <strong id="dark-input-temperature-source">{{ selected_temperature_source.label }}</strong> · Allowed difference: <strong>±<span id="dark-input-temperature-range">{{ "%g"|format(dark_execution_preview.temperature_range) }}</span>°C</strong> · Exposure interval: <strong><span id="dark-input-exposure-step">{{ "%g"|format(dark_execution_preview.exposure_step) }}</span> seconds</strong>. Step 1 supplies temperature settings; Step 3 → Advanced options supplies the interval and other changes.
+                            Sensor: <strong id="dark-input-temperature-source">{{ dark_temperature_sensor }}</strong> · Allowed difference: <strong>±<span id="dark-input-temperature-range">{{ "%g"|format(dark_execution_preview.temperature_range) }}</span>°C</strong> · Exposure interval: <strong><span id="dark-input-exposure-step">{{ "%g"|format(dark_execution_preview.exposure_step) }}</span> seconds</strong>. Step 1 supplies temperature settings; Step 3 → Advanced options supplies the interval and other changes.
                         </dd>
                     </dl>
                 </div>
@@ -2738,7 +2334,7 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                             <label class="tw:form-control tw:min-w-0">
                                 <span class="tw:label-text tw:text-xs tw:font-semibold tw:mb-1">Longest exposure to include</span>
                                 <div class="tw:join">
-                                    <input id="dark-exposure-max" class="tw:input tw:input-bordered tw:input-sm tw:join-item tw:w-full" type="number" min="1" max="{{ dark_execution_preview.exposure_max }}" step="1" value="{{ dark_execution_preview.exposure_max }}">
+                                    <input id="dark-exposure-max" class="tw:input tw:input-bordered tw:input-sm tw:join-item tw:w-full" type="number" min="1" max="{{ dark_execution_preview.exposure_max }}" step="any" value="{{ dark_execution_preview.exposure_max }}">
                                     <span class="tw:btn tw:btn-sm tw:join-item tw:pointer-events-none">seconds</span>
                                 </div>
                                 <span class="tw:label-text-alt tw:text-base-content/50 tw:mt-1 tw:leading-snug">Sets the top of the generated exposure list. Normally keep the Config → Camera maximum or camera limit.</span>
@@ -2900,16 +2496,16 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                 <div class="dark-library-action-buttons">
                     <button type="button" class="dark-eligibility-selection tw:btn tw:btn-sm tw:btn-success tw:btn-outline"
                         data-active="true" data-label="all inactive master sets"
-                        data-selections='{{ dark_library_catalog.activatable_selection_batches | default([]) | tojson | forceescape }}'
-                        {% if dark_library_task_active or not (dark_library_catalog.activatable_selection_batches | default([])) %}disabled{% endif %}>Activate all inactive</button>
+                        data-selections='{{ dark_library_catalog.activatable_selection_batches | tojson | forceescape }}'
+                        {% if dark_library_task_active or not dark_library_catalog.activatable_selection_batches %}disabled{% endif %}>Activate all inactive</button>
                     <button type="button" class="dark-eligibility-selection tw:btn tw:btn-sm tw:btn-warning tw:btn-outline"
                         data-active="false" data-label="all active master sets"
-                        data-selections='{{ dark_library_catalog.active_selection_batches | default([]) | tojson | forceescape }}'
-                        {% if dark_library_task_active or not (dark_library_catalog.active_selection_batches | default([])) %}disabled{% endif %}>Deactivate all active</button>
+                        data-selections='{{ dark_library_catalog.active_selection_batches | tojson | forceescape }}'
+                        {% if dark_library_task_active or not dark_library_catalog.active_selection_batches %}disabled{% endif %}>Deactivate all active</button>
                     <button type="button" class="dark-remove-selection tw:btn tw:btn-sm tw:btn-error tw:btn-outline"
                         data-label="all inactive or replaced library files"
-                        data-selections='{{ dark_library_catalog.inactive_selection_batches | default([]) | tojson | forceescape }}'
-                        {% if dark_library_task_active or not (dark_library_catalog.inactive_selection_batches | default([])) %}disabled{% endif %}>Delete all inactive</button>
+                        data-selections='{{ dark_library_catalog.inactive_selection_batches | tojson | forceescape }}'
+                        {% if dark_library_task_active or not dark_library_catalog.inactive_selection_batches %}disabled{% endif %}>Delete all inactive</button>
                 </div>
             </div>
 
@@ -2920,23 +2516,23 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                     {% for library in dark_library_catalog.cameras %}
                         <div class="dark-library-scope-option{% if loop.first %} is-selected{% endif %}" data-camera-option="{{ library.id }}">
                             <input type="checkbox" class="dark-library-selection-checkbox dark-library-scope-checkbox tw:checkbox tw:checkbox-sm"
-                                data-kind="camera library" data-camera-id="{{ library.id }}" data-camera-label="{{ library.friendly_name }}"
+                                data-kind="camera library" data-camera-id="{{ library.id }}"
                                 data-label="camera library {{ library.friendly_name }}"
                                 data-selection='{{ library.selection | tojson | forceescape }}'
-                                data-activate-selection='{{ library.activatable_selection | default(library.inactive_selection) | tojson | forceescape }}'
-                                data-deactivate-selection='{{ library.active_selection | default(library.selection) | tojson | forceescape }}'
+                                data-activate-selection='{{ library.activatable_selection | tojson | forceescape }}'
+                                data-deactivate-selection='{{ library.active_selection | tojson | forceescape }}'
                                 aria-label="Add camera library {{ library.friendly_name }} to the selection"
                                 {% if dark_library_task_active %}disabled{% endif %}>
                             <button type="button" class="dark-library-scope-nav" data-scope-kind="Camera library"
                                 data-scope-title="{{ library.friendly_name }}"
                                 data-scope-summary="{{ library.master_set_count }} master set{% if library.master_set_count != 1 %}s{% endif %} · {{ library.entry_count }} files · {{ library.size }}"
-                                data-camera-id="{{ library.id }}" data-camera-name="{{ library.name }}"
+                                data-camera-id="{{ library.id }}"
                                 data-camera-target="{{ library.id }}"
                                 data-label="camera library {{ library.friendly_name }}"
                                 data-selection='{{ library.selection | tojson | forceescape }}'
                                 data-inactive-selection='{{ library.inactive_selection | tojson | forceescape }}'
-                                data-activate-selection='{{ library.activatable_selection | default(library.inactive_selection) | tojson | forceescape }}'
-                                data-deactivate-selection='{{ library.active_selection | default(library.selection) | tojson | forceescape }}'>
+                                data-activate-selection='{{ library.activatable_selection | tojson | forceescape }}'
+                                data-deactivate-selection='{{ library.active_selection | tojson | forceescape }}'>
                                 <span class="dark-library-scope-nav-main"><strong>{{ library.friendly_name }}</strong>{% if library.current %}<span class="tw:badge tw:badge-ghost tw:badge-sm">Current</span>{% endif %}<span class="dark-library-scope-role-badge dark-library-action-scope-badge tw:badge tw:badge-neutral">Actions</span></span>
                                 <span class="dark-library-scope-nav-meta"><span>{{ library.master_set_count }} sets · temperature groups ±{{ "%g"|format(library.temperature_range) }}°C</span><span>{{ library.size }}</span></span>
                             </button>
@@ -2953,23 +2549,23 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                         {% set profile_key = library.id|string ~ '-' ~ loop.index0|string %}
                         <div class="dark-library-scope-option{% if loop.first %} is-selected{% endif %}" data-profile-option="{{ profile_key }}">
                             <input type="checkbox" class="dark-library-selection-checkbox dark-library-scope-checkbox tw:checkbox tw:checkbox-sm"
-                                data-kind="image profile" data-camera-id="{{ library.id }}" data-camera-label="{{ library.friendly_name }}"
+                                data-kind="image profile" data-camera-id="{{ library.id }}"
                                 data-label="{{ profile.width if profile.width is not none else '?' }}×{{ profile.height if profile.height is not none else '?' }}, bin {{ profile.binning }}, {{ profile.bit_depth if profile.bit_depth is not none else 'unknown' }}-bit image profile"
                                 data-selection='{{ profile.selection | tojson | forceescape }}'
-                                data-activate-selection='{{ profile.activatable_selection | default(profile.selection) | tojson | forceescape }}'
-                                data-deactivate-selection='{{ profile.active_selection | default(profile.selection) | tojson | forceescape }}'
+                                data-activate-selection='{{ profile.activatable_selection | tojson | forceescape }}'
+                                data-deactivate-selection='{{ profile.active_selection | tojson | forceescape }}'
                                 aria-label="Add this image profile to the selection"
                                 {% if dark_library_task_active %}disabled{% endif %}>
                             <button type="button" class="dark-library-scope-nav" data-scope-kind="Image profile"
                                 data-scope-title="{{ profile.width if profile.width is not none else '?' }}×{{ profile.height if profile.height is not none else '?' }} · bin {{ profile.binning }} · {{ profile.bit_depth if profile.bit_depth is not none else 'unknown' }} bit"
                                 data-scope-summary="{{ profile.master_set_count }} master set{% if profile.master_set_count != 1 %}s{% endif %} · {{ profile.entry_count }} files · {{ profile.size }}"
-                                data-camera-id="{{ library.id }}" data-camera-name="{{ library.name }}"
+                                data-camera-id="{{ library.id }}"
                                 data-profile-target="{{ profile_key }}"
                                 data-label="this image profile for {{ library.friendly_name }}"
                                 data-selection='{{ profile.selection | tojson | forceescape }}'
-                                data-inactive-selection='{{ profile.inactive_selection | default(profile.selection) | tojson | forceescape }}'
-                                data-activate-selection='{{ profile.activatable_selection | default(profile.selection) | tojson | forceescape }}'
-                                data-deactivate-selection='{{ profile.active_selection | default(profile.selection) | tojson | forceescape }}'>
+                                data-inactive-selection='{{ profile.inactive_selection | tojson | forceescape }}'
+                                data-activate-selection='{{ profile.activatable_selection | tojson | forceescape }}'
+                                data-deactivate-selection='{{ profile.active_selection | tojson | forceescape }}'>
                                 <span class="dark-library-scope-nav-main"><strong>{{ profile.width if profile.width is not none else '?' }}×{{ profile.height if profile.height is not none else '?' }}</strong><span class="dark-library-scope-role-badge dark-library-action-scope-badge tw:badge tw:badge-neutral">Actions</span></span>
                                 <span class="dark-library-scope-nav-meta"><span>bin {{ profile.binning }} · {{ profile.bit_depth if profile.bit_depth is not none else 'unknown' }} bit</span><span>{{ profile.master_set_count }} sets</span></span>
                             </button>
@@ -2990,23 +2586,23 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                         {% set layer_key = profile_key ~ '-' ~ loop.index0|string %}
                         <div class="dark-library-scope-option{% if loop.first %} is-selected{% endif %}" data-layer-option="{{ layer_key }}">
                             <input type="checkbox" class="dark-library-selection-checkbox dark-library-scope-checkbox tw:checkbox tw:checkbox-sm"
-                                data-kind="temperature group" data-camera-id="{{ library.id }}" data-camera-label="{{ library.friendly_name }}"
+                                data-kind="temperature group" data-camera-id="{{ library.id }}"
                                 data-label="{{ layer.temperature_label }} temperature group for {{ library.friendly_name }}"
                                 data-selection='{{ layer.selection | tojson | forceescape }}'
-                                data-activate-selection='{{ layer.activatable_selection | default(layer.selection) | tojson | forceescape }}'
-                                data-deactivate-selection='{{ layer.active_selection | default(layer.selection) | tojson | forceescape }}'
+                                data-activate-selection='{{ layer.activatable_selection | tojson | forceescape }}'
+                                data-deactivate-selection='{{ layer.active_selection | tojson | forceescape }}'
                                 aria-label="Add the {{ layer.temperature_label }} temperature group to the selection"
                                 {% if dark_library_task_active %}disabled{% endif %}>
                             <button type="button" class="dark-library-scope-nav" data-scope-kind="Temperature group"
                                 data-scope-title="{{ layer.temperature_label }}"
                                 data-scope-summary="{{ layer.master_set_count }} master set{% if layer.master_set_count != 1 %}s{% endif %} · {{ layer.entry_count }} files · {{ layer.size }}"
-                                data-camera-id="{{ library.id }}" data-camera-name="{{ library.name }}"
+                                data-camera-id="{{ library.id }}"
                                 data-layer-target="{{ layer_key }}"
                                 data-label="the {{ layer.temperature_label }} temperature group for {{ library.friendly_name }}"
                                 data-selection='{{ layer.selection | tojson | forceescape }}'
-                                data-inactive-selection='{{ layer.inactive_selection | default(layer.selection) | tojson | forceescape }}'
-                                data-activate-selection='{{ layer.activatable_selection | default(layer.selection) | tojson | forceescape }}'
-                                data-deactivate-selection='{{ layer.active_selection | default(layer.selection) | tojson | forceescape }}'>
+                                data-inactive-selection='{{ layer.inactive_selection | tojson | forceescape }}'
+                                data-activate-selection='{{ layer.activatable_selection | tojson | forceescape }}'
+                                data-deactivate-selection='{{ layer.active_selection | tojson | forceescape }}'>
                                 <span class="dark-library-scope-nav-main"><strong>{{ layer.temperature_label }}</strong><span class="dark-library-scope-role-badge dark-library-action-scope-badge tw:badge tw:badge-neutral">Actions</span><span class="dark-library-scope-role-badge dark-library-table-scope-badge tw:badge tw:badge-outline">Listed below</span></span>
                                 <span class="dark-library-scope-nav-meta"><span>{{ layer.active_master_set_count }} active · {{ layer.inactive_master_set_count }} inactive</span><span>{{ layer.master_set_count }}</span></span>
                             </button>
@@ -3058,19 +2654,19 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
                             {% for master in layer.master_sets %}
                                 <tr class="dark-library-master-row tw:text-xs">
                                     <td><input type="checkbox" class="dark-library-selection-checkbox dark-library-master-checkbox tw:checkbox tw:checkbox-sm"
-                                        data-kind="master set" data-camera-id="{{ library.id }}" data-camera-label="{{ library.friendly_name }}"
+                                        data-kind="master set" data-camera-id="{{ library.id }}"
                                         data-label="gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }}s master set for {{ library.friendly_name }}"
                                         data-selection='{{ master.selection | tojson | forceescape }}'
-                                        data-activate-selection='{{ master.activatable_selection | default(master.selection) | tojson | forceescape }}'
-                                        data-deactivate-selection='{{ master.active_selection | default(master.selection) | tojson | forceescape }}'
+                                        data-activate-selection='{{ master.activatable_selection | tojson | forceescape }}'
+                                        data-deactivate-selection='{{ master.active_selection | tojson | forceescape }}'
                                         aria-label="Add gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }} second master set to the selection"
                                         {% if dark_library_task_active %}disabled{% endif %}></td>
                                     <td><span class="dark-library-master-details"><span class="tw:font-mono tw:font-semibold">gain {{ "%g"|format(master.gain) }} · {{ "%g"|format(master.exposure) }}s · {% if master.temperature is not none and master.temperature < -100 %}no camera temperature{% elif master.temperature is not none %}{{ "%0.1f"|format(master.temperature) }}°C{% else %}no temperature{% endif %}</span><span class="tw:text-base-content/50">{% if master.paired %}dark + map{% else %}unpaired{% endif %}{% if master.eligibility_reason_label and not master.staged %} · {{ master.eligibility_reason_label }}{% endif %}</span></span></td>
                                     <td>{% if master.staged %}<span class="tw:badge tw:badge-info tw:badge-sm">Being captured</span>{% elif master.status == 'active' %}<span class="tw:badge tw:badge-success tw:badge-sm">Active</span>{% elif master.status == 'inactive' %}<span class="tw:badge tw:badge-warning tw:badge-sm">Inactive</span>{% else %}<span class="tw:badge tw:badge-warning tw:badge-outline tw:badge-sm">Mixed</span>{% endif %}</td>
                                     <td class="tw:whitespace-nowrap tw:text-base-content/60">{{ master.size }}</td>
                                     <td><span class="dark-library-master-buttons">
-                                        {% if master.status in ('active', 'mixed') and not master.staged %}<button type="button" class="dark-eligibility-selection tw:btn tw:btn-xs tw:btn-warning tw:btn-outline" data-camera-id="{{ library.id }}" data-active="false" data-label="gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }}s master set for {{ library.friendly_name }}" data-selection='{{ master.active_selection | default(master.selection) | tojson | forceescape }}' {% if dark_library_task_active %}disabled{% endif %}>Deactivate</button>{% endif %}
-                                        {% if master.status in ('inactive', 'mixed') and not master.staged %}<button type="button" class="dark-eligibility-selection tw:btn tw:btn-xs tw:btn-success tw:btn-outline" data-camera-id="{{ library.id }}" data-active="true" data-label="gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }}s master set for {{ library.friendly_name }}" data-selection='{{ master.activatable_selection | default(master.selection) | tojson | forceescape }}' {% if dark_library_task_active %}disabled{% endif %}>Activate</button>{% endif %}
+                                        {% if master.status in ('active', 'mixed') and not master.staged %}<button type="button" class="dark-eligibility-selection tw:btn tw:btn-xs tw:btn-warning tw:btn-outline" data-camera-id="{{ library.id }}" data-active="false" data-label="gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }}s master set for {{ library.friendly_name }}" data-selection='{{ master.active_selection | tojson | forceescape }}' {% if dark_library_task_active %}disabled{% endif %}>Deactivate</button>{% endif %}
+                                        {% if master.status in ('inactive', 'mixed') and not master.staged %}<button type="button" class="dark-eligibility-selection tw:btn tw:btn-xs tw:btn-success tw:btn-outline" data-camera-id="{{ library.id }}" data-active="true" data-label="gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }}s master set for {{ library.friendly_name }}" data-selection='{{ master.activatable_selection | tojson | forceescape }}' {% if dark_library_task_active %}disabled{% endif %}>Activate</button>{% endif %}
                                         <button type="button" class="dark-remove-selection tw:btn tw:btn-xs tw:btn-error tw:btn-outline" data-camera-id="{{ library.id }}" data-label="gain {{ '%g'|format(master.gain) }}, {{ '%g'|format(master.exposure) }}s master set for {{ library.friendly_name }}" data-selection='{{ master.selection | tojson | forceescape }}' {% if dark_library_task_active %}disabled{% endif %}>Delete</button>
                                     </span></td>
                                 </tr>
@@ -3133,15 +2729,15 @@ const initialDarkTaskId = {{ dark_automation_task_id | tojson }};
             </div>
             <div class="dark-library-selection-actions">
                 <button id="dark-library-clear-selection" type="button" class="dark-library-clear-selection tw:btn tw:btn-sm tw:btn-neutral tw:btn-outline" disabled>Clear</button>
-                <button id="dark-library-deactivate-selected" type="button" class="dark-exclude-marked dark-eligibility-selection tw:btn tw:btn-sm tw:btn-warning tw:btn-outline"
+                <button id="dark-library-deactivate-selected" type="button" class="dark-eligibility-selection tw:btn tw:btn-sm tw:btn-warning tw:btn-outline"
                     data-active="false" data-selection='{"dark_ids":[],"bpm_ids":[]}' disabled>
                     Deactivate selected
                 </button>
-                <button id="dark-library-activate-selected" type="button" class="dark-restore-marked dark-eligibility-selection tw:btn tw:btn-sm tw:btn-success tw:btn-outline"
+                <button id="dark-library-activate-selected" type="button" class="dark-eligibility-selection tw:btn tw:btn-sm tw:btn-success tw:btn-outline"
                     data-active="true" data-selection='{"dark_ids":[],"bpm_ids":[]}' disabled>
                     Activate selected
                 </button>
-                <button id="dark-library-delete-selected" type="button" class="dark-remove-marked dark-remove-selection tw:btn tw:btn-sm tw:btn-error"
+                <button id="dark-library-delete-selected" type="button" class="dark-remove-selection tw:btn tw:btn-sm tw:btn-error"
                     data-selection='{"dark_ids":[],"bpm_ids":[]}' disabled>
                     Delete selected
                 </button>
@@ -3626,6 +3222,7 @@ function showDarkProgressPage() {
 function scheduleDarkBuilderReturn(status) {
     if (darkReturnTimer
             || !status.capture_restored
+            || (status.cleanup_warnings || []).length
             || !['success', 'cancelled'].includes(status.status)) {
         return;
     }
@@ -3864,11 +3461,10 @@ function darkPlanValidationFailure(masterCount, includeGroups) {
     const exposureMaxControl = $('#dark-exposure-max')[0];
     const exposureMax = Number($('#dark-exposure-max').val());
     if (!exposureMaxControl || !exposureMaxControl.checkValidity()
-            || !Number.isFinite(exposureMax) || !Number.isInteger(exposureMax)
-            || exposureMax < 1) {
+            || !Number.isFinite(exposureMax) || exposureMax < 1) {
         return {
             field: $('#dark-exposure-max'),
-            message: 'Choose a whole-second maximum within the camera limit.',
+            message: 'Choose a maximum of at least 1 second within the camera limit.',
         };
     }
 
@@ -3924,6 +3520,7 @@ function darkPlanValidationFailure(masterCount, includeGroups) {
     const gainCapabilities = capabilities.gain || {};
     const exposureCapabilities = capabilities.exposure || {};
     const supportedGains = (gainCapabilities.values || []).map(Number).filter(Number.isFinite);
+    const plannedExposures = (currentDarkPlan.groups || []).flatMap((group) => group.exposures || []).map(Number);
     const seenTargets = new Set();
     let calculatedMasterCount = 0;
     let failure = null;
@@ -4007,12 +3604,20 @@ function darkPlanValidationFailure(masterCount, includeGroups) {
                 failure = {field: exposureField, message: 'A selected exposure is below the camera minimum.'};
                 return false;
             }
+            // Planned exposures can exceed the maximum: it is rounded up to
+            // whole seconds, and camera SQM has an exposure of its own.
+            if (plannedExposures.some((value) => darkNumbersEqual(exposure, value))) continue;
+            const plannedMaximum = Math.max(Math.ceil(exposureMax), ...plannedExposures);
             const effectiveMaximum = Math.min(
-                exposureMax,
+                plannedMaximum,
                 exposureCapabilities.max === null || exposureCapabilities.max === undefined
-                    ? exposureMax
+                    ? plannedMaximum
                     : Number(exposureCapabilities.max),
             );
+            if (!Number.isInteger(exposure)) {
+                failure = {field: exposureField, message: 'Exposures must use whole seconds.'};
+                return false;
+            }
             if (exposure > effectiveMaximum + 0.000001) {
                 failure = {
                     field: exposureField,
@@ -4094,9 +3699,9 @@ function updateDarkPlanValidation(masterCount, includeGroups) {
 
 function updateDarkCaptureModeControls() {
     const temperatureReading = ((currentDarkPlan || {}).analysis || {}).temperature_reading || null;
-    const cameraTemperatureAvailable = Boolean(
-        temperatureReading && temperatureReading.category !== 'unavailable'
-    );
+    const cameraTemperatureAvailable = temperatureReading
+        ? temperatureReading.category !== 'unavailable'
+        : Boolean((((currentDarkPlan || {}).analysis || {}).temperature_series_available));
     const captureMode = $('#dark-capture-mode');
     captureMode.find('option[value="temperature_series"]')
         .prop('disabled', !cameraTemperatureAvailable);
@@ -4149,7 +3754,6 @@ function updateDarkOptionGuidance(plan) {
     const quality = $('#dark-quality').val();
     const method = $('#dark-method').val();
     const temperaturePolicy = $('#dark-temperature-policy').val();
-    const temperatureSource = $('#dark-temperature-source').val();
     const captureOrder = $('#dark-capture-order').val();
     const analysis = (plan || {}).analysis || {};
     const hasContinuousGain = Boolean(analysis.continuous_gain);
@@ -4162,17 +3766,14 @@ function updateDarkOptionGuidance(plan) {
     const temperatureRangeLabel = Number.isInteger(temperatureRange)
         ? temperatureRange.toFixed(0)
         : temperatureRange.toFixed(1);
-    const automaticOption = $('#dark-temperature-source option[value="auto"]');
-    automaticOption.text(cameraTemperatureUnavailable
-        ? 'No camera temperature sensor found'
-        : 'Automatic camera temperature');
-    const temperatureSourceLabel = automaticOption.text().trim();
     const temperatureRangeSource = (plan || {}).temperature_range_source || 'legacy_default';
     const targetTemperatures = (analysis.target_temperatures || [])
         .map(Number)
         .filter(Number.isFinite);
 
-    $('#dark-input-temperature-source').text(temperatureSourceLabel);
+    $('#dark-temperature-source, #dark-input-temperature-source').text(
+        temperatureReading ? temperatureReading.label : 'Waiting for the next image'
+    );
     $('#dark-input-temperature-range').text(temperatureRangeLabel);
 
     if (analysis.mode) $('#dark-camera-strategy-name').text(analysis.mode);
@@ -4220,7 +3821,6 @@ function updateDarkOptionGuidance(plan) {
         : (targetTemperatures.length
             ? 'This sensor supplies uncooled profiles; cooled profiles use targets from Config → Camera. '
             : 'This sensor supplies the temperature used for matching. ');
-    const automaticSource = temperatureSource === 'auto';
     $('#dark-temperature-source-help').text(cameraTemperatureUnavailable
         ? 'The latest exposure reported no camera temperature. Masters use legacy no-sensor matching.'
         : (temperatureReading
@@ -4237,14 +3837,13 @@ function updateDarkOptionGuidance(plan) {
         temperatureEvaluationText = 'No camera temperature is available. The builder checks the legacy no-sensor library group.';
     } else if (temperatureReading) {
         const readingValue = Number(temperatureReading.value).toFixed(1);
-        const automaticSuffix = automaticSource ? ' (selected automatically)' : '';
         if (targetTemperatures.length) {
             temperatureEvaluationText = 'Cooled profiles use target temperatures from Config → Camera. Uncooled profiles use '
-                + temperatureReading.label + automaticSuffix + ' at ' + readingValue + '°C; stored masters from '
+                + temperatureReading.label + ' at ' + readingValue + '°C; stored masters from '
                 + (Number(readingValue) - temperatureRange).toFixed(1) + '°C to '
                 + (Number(readingValue) + temperatureRange).toFixed(1) + '°C count as matched.';
         } else {
-            temperatureEvaluationText = 'Using ' + temperatureReading.label + automaticSuffix
+            temperatureEvaluationText = 'Using ' + temperatureReading.label
                 + ' at ' + readingValue + '°C. Stored masters from '
                 + (Number(readingValue) - temperatureRange).toFixed(1) + '°C to '
                 + (Number(readingValue) + temperatureRange).toFixed(1) + '°C count as matched.';
@@ -4535,7 +4134,16 @@ function renderDarkRecommendation(plan) {
     });
 }
 
-function renderDarkPlan(plan, preservedGroupState) {
+function darkPlanGroupsUnchanged(previousPlan, plan) {
+    const signature = (value) => JSON.stringify([
+        (value || {}).config_signature,
+        (value || {}).groups,
+        (((value || {}).analysis || {}).temperature_reading || {}).category === 'unavailable',
+    ]);
+    return signature(previousPlan) === signature(plan);
+}
+
+function renderDarkPlan(plan, preservedGroupState, keepGroups) {
     currentDarkPlan = plan;
     darkTemperaturePlanKey = darkTemperatureKeyFromPlan(plan);
     if (plan.exposure_max !== undefined) $('#dark-exposure-max').val(plan.exposure_max);
@@ -4543,7 +4151,6 @@ function renderDarkPlan(plan, preservedGroupState) {
     if (plan.capture_order) $('#dark-capture-order').val(plan.capture_order);
     if (plan.temperature_policy) $('#dark-temperature-policy').val(plan.temperature_policy);
     if (plan.temperature_range !== undefined) $('#dark-temperature-range').val(plan.temperature_range);
-    if (plan.temperature_source) $('#dark-temperature-source').val(plan.temperature_source);
     if (plan.capture_mode) $('#dark-capture-mode').val(plan.capture_mode);
     if (plan.quality) $('#dark-quality').val(plan.quality);
     if (plan.temperature_delta !== undefined) $('#dark-temperature-delta').val(plan.temperature_delta);
@@ -4558,6 +4165,10 @@ function renderDarkPlan(plan, preservedGroupState) {
     updateDarkCaptureModeControls();
     updateDarkOptionGuidance(plan);
     renderDarkRecommendation(plan);
+    if (keepGroups) {
+        syncDarkCaptureGroupStrategy();
+        return;
+    }
     const body = $('#dark-plan-groups');
     body.empty();
 
@@ -4859,11 +4470,8 @@ function updateDarkPlanSummary() {
             storageKnown = false;
             return;
         }
-        const selectedBitmax = Number(row.find('.dark-group-bitmax').val()) || 0;
-        const bytesPerPixel = Math.max(
-            1,
-            Math.ceil((selectedBitmax || Number(group.bit_depth) || 16) / 8),
-        );
+        const bytesPerPixel = Math.max(1, Math.ceil((Number(group.bit_depth) || 16) / 8))
+            * (Number(group.planes) || 1);
         const imageBytes = Math.ceil(width * height * bytesPerPixel * 1.05);
         libraryBytes += count * imageBytes * 2;
         largestTemporaryCell = Math.max(largestTemporaryCell, imageBytes * (frameCount + 2));
@@ -4938,11 +4546,14 @@ async function darkJsonRequest(url, options) {
             'X-CSRFToken': darkCsrfToken,
         },
     }, options || {}));
-    let data = {};
+    let data;
     try {
         data = await response.json();
     } catch (_error) {
-        data = {error: 'The server returned an unreadable response.'};
+        // Sign-in pages and rejected page tokens are sent as web pages.
+        throw new Error(response.redirected || [200, 400, 401, 403].includes(response.status)
+            ? 'This page has expired. Reload it and sign in again if necessary.'
+            : 'The server did not answer correctly (' + response.status + '). Try again in a moment.');
     }
     if (!response.ok) throw new Error(data.error || 'The request could not be completed.');
     return data;
@@ -4982,7 +4593,7 @@ function scheduleDarkTemperatureRefresh(key, immediate) {
         if (document.hidden || activeDarkTaskId || !darkTemperaturePendingKey) return;
         darkTemperaturePendingKey = null;
         darkTemperatureLastRefresh = Date.now();
-        refreshDarkPlan({preserve_group_edits: true});
+        refreshDarkPlan({preserve_group_edits: true, automatic: true});
     }, delay);
 }
 
@@ -5044,12 +4655,6 @@ async function refreshDarkPlan(options) {
     setDarkPlanRefreshing(true);
     updateDarkOptionGuidance(currentDarkPlan);
     $('#dark-refresh-plan').prop('disabled', true).addClass('tw:loading');
-    const preservedGroupState = refreshOptions.preserve_group_edits && darkCaptureGroupsEdited
-        ? {
-            base_strategy: darkCaptureGroupBaseStrategy,
-            groups: readDarkCaptureGroupState(),
-        }
-        : null;
     try {
         const plan = await darkJsonRequest(darkPlanUrl, {
             method: 'POST',
@@ -5065,16 +4670,23 @@ async function refreshDarkPlan(options) {
                 exposure_step: Number($('#dark-exposure-step').val()),
                 temperature_range: Number($('#dark-temperature-range').val()),
                 temperature_policy: $('#dark-temperature-policy').val(),
-                temperature_source: $('#dark-temperature-source').val(),
                 capture_order: $('#dark-capture-order').val(),
                 capture_mode: $('#dark-capture-mode').val(),
                 temperature_delta: Number($('#dark-temperature-delta').val()),
                 temperature_target: darkOptionalNumber('#dark-temperature-target'),
             }),
         });
-        if (requestRevision !== darkPlanRequestRevision) return;
-        $('#dark-camera-covered').prop('checked', false);
-        renderDarkPlan(plan, preservedGroupState);
+        // Newer input is waiting to request its own plan.
+        if (requestRevision !== darkPlanRequestRevision || darkPlanRefreshTimer) return;
+        const preservedGroupState = refreshOptions.preserve_group_edits && darkCaptureGroupsEdited
+            ? {
+                base_strategy: darkCaptureGroupBaseStrategy,
+                groups: readDarkCaptureGroupState(),
+            }
+            : null;
+        const unchanged = Boolean(refreshOptions.automatic) && darkPlanGroupsUnchanged(currentDarkPlan, plan);
+        if (!unchanged) $('#dark-camera-covered').prop('checked', false);
+        renderDarkPlan(plan, preservedGroupState, unchanged);
     } catch (error) {
         if (requestRevision !== darkPlanRequestRevision) return;
         showDarkActionError(error.message);
@@ -5108,7 +4720,6 @@ async function startDarkCalibration() {
                 exposure_step: Number($('#dark-exposure-step').val()),
                 temperature_range: Number($('#dark-temperature-range').val()),
                 temperature_policy: $('#dark-temperature-policy').val(),
-                temperature_source: $('#dark-temperature-source').val(),
                 capture_order: $('#dark-capture-order').val(),
                 capture_mode: $('#dark-capture-mode').val(),
                 temperature_delta: Number($('#dark-temperature-delta').val()),
@@ -5344,12 +4955,7 @@ function darkButtonSelectionBatches(button) {
 }
 
 function darkSetButtonSelectionBatches(button, batches) {
-    const normalized = Array.isArray(batches) ? batches : [];
-    const first = normalized[0] || {camera_id: '', selection: {dark_ids: [], bpm_ids: []}};
-    button
-        .attr('data-selections', JSON.stringify(normalized))
-        .attr('data-camera-id', first.camera_id)
-        .attr('data-selection', JSON.stringify(first.selection));
+    button.attr('data-selections', JSON.stringify(batches));
 }
 
 function darkConfigureScopeAction(selector, navButton, selectionAttribute, labelPrefix) {
@@ -5378,7 +4984,7 @@ function darkSetCurrentScope(navButton) {
     darkConfigureScopeAction('#dark-library-scope-activate', navButton, 'data-activate-selection', 'inactive files in');
     darkConfigureScopeAction('#dark-library-scope-deactivate', navButton, 'data-deactivate-selection', 'active files in');
     darkConfigureScopeAction('#dark-library-scope-delete-inactive', navButton, 'data-inactive-selection', 'inactive files in');
-    darkConfigureScopeAction('#dark-library-scope-delete', navButton, 'data-selection', 'the complete');
+    darkConfigureScopeAction('#dark-library-scope-delete', navButton, 'data-selection', 'all files in');
     $('#dark-library-scope-delete').text('Delete ' + scopeKind.toLowerCase());
 }
 
@@ -5520,11 +5126,10 @@ async function previewDarkEligibility(button) {
         const preview = await darkJsonRequest(darkEligibilityUrl, {
             method: 'POST',
             body: JSON.stringify({
-                mode: 'preview', camera_id: selections[0].camera_id,
+                mode: 'preview',
                 page_camera_id: camera_id,
                 label: button.attr('data-label') || 'selected master sets',
                 active: targetActive,
-                selection: selections[0].selection,
                 selections: selections,
             }),
         });
@@ -5571,10 +5176,8 @@ async function applyDarkEligibility() {
             method: 'POST',
             body: JSON.stringify({
                 mode: 'apply',
-                camera_id: pendingDarkEligibility.camera_id,
                 label: pendingDarkEligibility.label,
                 active: pendingDarkEligibility.active,
-                selection: pendingDarkEligibility.selection,
                 selections: pendingDarkEligibility.selections,
                 selection_signature: pendingDarkEligibility.selection_signature,
             }),
@@ -5597,10 +5200,8 @@ async function previewDarkRemoval(button) {
             method: 'POST',
             body: JSON.stringify({
                 mode: 'preview',
-                camera_id: selections[0].camera_id,
                 page_camera_id: camera_id,
                 label: button.attr('data-label') || 'selected library records',
-                selection: selections[0].selection,
                 selections: selections,
             }),
         });
@@ -5644,9 +5245,7 @@ async function removeDarkLibrarySelection() {
             method: 'POST',
             body: JSON.stringify({
                 mode: 'remove',
-                camera_id: pendingDarkRemoval.camera_id,
                 label: pendingDarkRemoval.label,
-                selection: pendingDarkRemoval.selection,
                 selections: pendingDarkRemoval.selections,
                 selection_signature: pendingDarkRemoval.selection_signature,
                 confirmation: confirmation,
@@ -5781,6 +5380,7 @@ function renderDarkProgress(status) {
         ? '—'
         : status.current_frame + ' / ' + status.current_frame_count);
     $('#dark-progress-temperature').text(status.current_temperature === null || status.current_temperature === undefined
+            || Number(status.current_temperature) < -100
         ? 'Not reported'
         : Number(status.current_temperature).toFixed(1) + '°C'
             + (status.temperature_source_label ? ' · ' + status.temperature_source_label : ''));
@@ -6094,9 +5694,6 @@ $( document ).ready(function() {
         });
         $('#dark-temperature-policy').on('change', function() {
             syncDarkCaptureGroupStrategy(true);
-            refreshDarkPlan();
-        });
-        $('#dark-temperature-source').on('change', function() {
             refreshDarkPlan();
         });
         $('#dark-capture-order').on('change', function() {

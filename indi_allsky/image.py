@@ -396,6 +396,12 @@ class ImageWorker(Process):
 
 
     def processImage(self, i_dict):
+        """Process one captured frame using its capture-time metadata.
+
+        The capture worker passes a dictionary rather than a database task to
+        avoid task-queue database traffic. Missing and empty files are not
+        processed. SQM-only exposures take a separate, shorter path.
+        """
         import piexif
 
         self._highlight_control = i_dict.get('highlight_control')
@@ -865,7 +871,7 @@ class ImageWorker(Process):
                 self.exposure_o.apply_transition_limits()
 
         # generate a new mask base once the target ADU is found
-        # this should only only fire once per restart
+        # this should only fire once per restart
         if (
             self.generate_mask_base
             and self.exposure_o.target_adu_found
@@ -896,7 +902,7 @@ class ImageWorker(Process):
         self.image_processor.rotate_angle()
 
 
-        # verticle flip
+        # vertical flip
         self.image_processor.flip_v()
 
         # horizontal flip
@@ -1583,6 +1589,11 @@ class ImageWorker(Process):
 
 
     def getSqmData(self, camera_id):
+        """Return max, min and average SQM for a camera's recent images.
+
+        Covers the last sqm_history_minutes. All three values are None if there
+        are no images in that window.
+        """
         now_minus_minutes = datetime.now() - timedelta(minutes=self.sqm_history_minutes)
 
         sqm_images = IndiAllSkyDbImageTable.query\
@@ -1607,6 +1618,11 @@ class ImageWorker(Process):
 
 
     def getStarsData(self, camera_id):
+        """Return max, min and average star count for a camera's recent images.
+
+        Covers the last stars_history_minutes. All three values are None if there
+        are no images in that window.
+        """
         now_minus_minutes = datetime.now() - timedelta(minutes=self.stars_history_minutes)
 
         stars_images = IndiAllSkyDbImageTable.query\

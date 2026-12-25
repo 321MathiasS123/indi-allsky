@@ -692,8 +692,8 @@ def test_get_ccd_temperature_normal(darks_instance):
     assert darks_instance.sensors_temp_av[constants.SENSOR_TEMP_CCD_TEMP] == pytest.approx(24.5)
 
 
-def test_get_ccd_temperature_fallback_script(darks_instance, tmp_path):
-    darks_instance.indiclient.getCcdTemperature.return_value = -120.0
+def test_get_ccd_temperature_external_script(darks_instance, tmp_path):
+    darks_instance.indiclient.getCcdTemperature.return_value = 24.5
     script = tmp_path / "temp_script.sh"
     script.write_text("#!/bin/sh\n")
     darks_instance.config['CCD_TEMP_SCRIPT'] = str(script)
@@ -703,7 +703,12 @@ def test_get_ccd_temperature_fallback_script(darks_instance, tmp_path):
         assert temp == 18.2
         assert darks_instance.sensors_temp_av[constants.SENSOR_TEMP_CCD_TEMP] == pytest.approx(18.2)
 
+    # Script failed: use the camera value, as normal capture does.
+    with patch.object(darks_instance, 'getExternalTemperature', side_effect=TemperatureException("error")):
+        assert darks_instance.getCcdTemperature() == 24.5
+
     # Both sources unavailable: use the same marker as normal capture.
+    darks_instance.indiclient.getCcdTemperature.return_value = -120.0
     with patch.object(darks_instance, 'getExternalTemperature', side_effect=TemperatureException("error")):
         temp = darks_instance.getCcdTemperature()
         assert temp == NO_CAMERA_TEMPERATURE
@@ -1196,11 +1201,13 @@ def test_run_day_and_night_workflow(darks_instance):
     darks_instance._expUtils.BINNING_SQM = 1
 
     with patch.object(darks_instance, '_take_exposures') as mock_take_exp, \
+         patch('indi_allsky.darks.wait_for_cooling', side_effect=lambda read, target, *args, **kwargs: target) as cooling, \
          patch('time.sleep'):
         darks_instance._run(IndiAllSkyDarksAverage)
         # Should execute day exposures and night exposures
         assert mock_take_exp.called
         assert darks_instance.indiclient.enableCcdCooler.called
+        assert [call.args[1] for call in cooling.call_args_list] == [30.0, 10.0]
 
 
 def test_run_cooling_disabled_and_gain_list(darks_instance):

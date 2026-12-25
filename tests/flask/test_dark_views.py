@@ -154,6 +154,8 @@ def test_confirmed_library_deletion_queues_aggregate_storage_size():
         '_dark_automation_owner': lambda: 'user:test',
         '_find_active_dark_task': lambda: None,
         '_prepare_dark_capture_service': lambda view, operation: None,
+        '_withdraw_simultaneous_dark_task': lambda task: None,
+        '_dark_task_status': lambda task: {'task_id': task.id},
         'request': SimpleNamespace(get_json=lambda silent=True: request_data),
         'jsonify': lambda value: value,
         'datetime': datetime,
@@ -176,7 +178,7 @@ def test_confirmed_library_deletion_queues_aggregate_storage_size():
 
     response = dispatch_request(view)
 
-    assert response == {'task_id': 41, 'service_start_warning': None}
+    assert response == {'task_id': 41}
     assert session.committed is True
     assert len(task_store) == 1
     assert task_store[0].data['removal_size_bytes'] == resolved['size_bytes']

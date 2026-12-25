@@ -37,6 +37,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm.exc import NoResultFound
 
 from .. import constants
+from ..dark_library import stored_dark_exposure
 from ..temperature import database_temperature
 #from ..exceptions import BadImage
 
@@ -55,12 +56,8 @@ class miscDb(object):
 
 
 
-    def addCamera(self, metadata):
-        now = datetime.now()
-
-
-        camera = None
-
+    def findCamera(self, metadata):
+        """Return the local record of a connected camera without changing it"""
         if metadata['serialNumber']:
             # match serial number first
             try:
@@ -69,51 +66,56 @@ class miscDb(object):
                     .filter(IndiAllSkyDbCameraTable.serialNumber == metadata['serialNumber'])\
                     .one()
 
-
                 logger.info('Matched camera serial number: %s', metadata['serialNumber'])
 
-                camera.connectDate = now
-
-                if not camera.uuid:
-                    camera.uuid = str(uuid.uuid4())
+                return camera
             except NoResultFound:
                 pass
 
 
-        if isinstance(camera, type(None)):
-            # if no serial matched, match camera name
-            try:
-                # not catching MultipleResultsFound
-                camera = IndiAllSkyDbCameraTable.query\
-                    .filter(
-                        or_(
-                            IndiAllSkyDbCameraTable.name == metadata['name'],
-                            IndiAllSkyDbCameraTable.name_alt1 == metadata['name'],
-                            IndiAllSkyDbCameraTable.name_alt2 == metadata['name'],
-                        )
-                    )\
-                    .one()
+        # if no serial matched, match camera name
+        try:
+            # not catching MultipleResultsFound
+            camera = IndiAllSkyDbCameraTable.query\
+                .filter(
+                    or_(
+                        IndiAllSkyDbCameraTable.name == metadata['name'],
+                        IndiAllSkyDbCameraTable.name_alt1 == metadata['name'],
+                        IndiAllSkyDbCameraTable.name_alt2 == metadata['name'],
+                    )
+                )\
+                .one()
+
+            logger.info('Matched camera name: %s', metadata['name'])
+
+            return camera
+        except NoResultFound:
+            return None
 
 
-                logger.info('Matched camera name: %s', metadata['name'])
+    def addCamera(self, metadata):
+        now = datetime.now()
 
-                camera.connectDate = now
 
-                if not camera.uuid:
-                    camera.uuid = str(uuid.uuid4())
+        camera = self.findCamera(metadata)
 
-            except NoResultFound:
-                logger.info('Creating new camera entry: %s', metadata['name'])
+        if camera:
+            camera.connectDate = now
 
-                camera = IndiAllSkyDbCameraTable(
-                    name=metadata['name'],
-                    connectDate=now,
-                    local=True,
-                    uuid=str(uuid.uuid4()),
-                )
+            if not camera.uuid:
+                camera.uuid = str(uuid.uuid4())
+        else:
+            logger.info('Creating new camera entry: %s', metadata['name'])
 
-                db.session.add(camera)
-                db.session.commit()
+            camera = IndiAllSkyDbCameraTable(
+                name=metadata['name'],
+                connectDate=now,
+                local=True,
+                uuid=str(uuid.uuid4()),
+            )
+
+            db.session.add(camera)
+            db.session.commit()
 
 
         keys_exclude = [
@@ -420,7 +422,7 @@ class miscDb(object):
             createDate = metadata['createDate']
 
 
-        exposure_int = int(metadata['exposure'])
+        exposure_int = stored_dark_exposure(metadata['exposure'])
 
 
         temp_val = database_temperature(
@@ -495,7 +497,7 @@ class miscDb(object):
             createDate = metadata['createDate']
 
 
-        exposure_int = int(metadata['exposure'])
+        exposure_int = stored_dark_exposure(metadata['exposure'])
 
 
         temp_val = database_temperature(
@@ -1570,3 +1572,4 @@ class miscDb(object):
         db.session.commit()
 
         return keogram_entry
+
