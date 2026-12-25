@@ -51,6 +51,7 @@ from .temperature import usable_temperature
 from .temperature import wait_for_cooling
 from .dark_library import DEFAULT_TEMPERATURE_RANGE
 from .dark_library import capability_origin
+from .dark_library import frame_size_fits
 
 from .flask import create_app
 from .flask import db
@@ -594,7 +595,7 @@ class IndiAllSkyDarks(object):
 
 
         # get CCD information
-        ccd_info = self.indiclient.getCcdInfo()
+        ccd_info = self._undo_frame_cut(self.indiclient.getCcdInfo())
         self.ccd_info = ccd_info
         self._camera_geometry = camera_geometry_from_ccd_info(ccd_info)
         live_capabilities = CameraCapabilities.from_ccd_info(ccd_info)
@@ -1202,11 +1203,6 @@ class IndiAllSkyDarks(object):
         while True:
             self._check_shutdown()
             self._progress_temperature_set = temperature_set
-            if (
-                    self._progress_planned_temperature_sets is not None
-                    and temperature_set > self._progress_planned_temperature_sets
-            ):
-                self._progress_planned_temperature_sets = temperature_set
             self._progress_temperature_set_started_utc = datetime.now().astimezone().isoformat()
             self._progress_next_temperature = next_temp_thold
             if self.automation_manifest.get('temperature_series'):
@@ -1271,20 +1267,19 @@ class IndiAllSkyDarks(object):
                 next_temp_thold,
                 self.temp_delta,
             )
+            # The next set covers every step that a quick drop has already passed.
+            temperature_set += 1
             if target_temperature is None:
                 next_temp_thold -= self.temp_delta
-            elif current_temperature <= target_temperature + 0.000001:
-                pending_thresholds = []
-                next_temp_thold = target_temperature
+                while self.temp_delta > 0 and current_temperature <= next_temp_thold:
+                    next_temp_thold -= self.temp_delta
             else:
-                if pending_thresholds:
-                    pending_thresholds.pop(0)
-                next_temp_thold = (
-                    pending_thresholds[0]
-                    if pending_thresholds
-                    else target_temperature
-                )
-            temperature_set += 1
+                pending_thresholds = [
+                    threshold for threshold in pending_thresholds
+                    if threshold < current_temperature - 0.000001
+                ]
+                next_temp_thold = pending_thresholds[0] if pending_thresholds else target_temperature
+                self._progress_planned_temperature_sets = temperature_set + len(pending_thresholds)
 
 
     def _read_temperature_series_value(self):
@@ -1580,6 +1575,26 @@ class IndiAllSkyDarks(object):
         self._publish_progress('failed', str(error) or type(error).__name__)
 
 
+    def _undo_frame_cut(self, ccd_info):
+        """Some drivers cut the frame for a binned image and keep it that way afterwards."""
+        planned = tuple(self.automation_manifest.get('source_frame') or ())
+        geometry = camera_geometry_from_ccd_info(ccd_info)
+        if geometry is None or not planned or None in planned:
+            return ccd_info
+        live = (geometry['x'], geometry['y'], geometry['width'], geometry['height'])
+        if live == planned or not frame_size_fits(live[2:], live[:2], planned[2:], planned[:2]):
+            return ccd_info
+
+        logger.warning('Restoring the frame %s that the driver has cut to %s', planned, live)
+        geometry = dict(zip(('x', 'y', 'width', 'height'), planned), binning=(1, 1))
+        try:
+            restore_camera_geometry(self.indiclient, geometry)
+        except Exception as e:
+            # The changed frame is reported when the plan is checked.
+            logger.error('Unable to restore the frame: %s', str(e))
+        return self.indiclient.getCcdInfo()
+
+
     def _restore_camera_geometry(self):
         restore_camera_geometry(self.indiclient, self._camera_geometry)
 
@@ -1674,6 +1689,13 @@ class IndiAllSkyDarks(object):
                     'or turn off cooling in the configuration.'.format(target, initial)
                 )
             return
+
+        if automation and self.automation_manifest.get('temperature_series'):
+            raise CoolingError(
+                'Cooling is enabled and keeps the sensor at {0:g}°C, so a temperature series '
+                'would never reach its next step. Capture a single set of darks or turn off '
+                'cooling in the configuration.'.format(target)
+            )
 
         def read():
             if self.indiclient.disconnected:

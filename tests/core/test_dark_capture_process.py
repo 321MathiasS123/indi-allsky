@@ -110,6 +110,15 @@ def test_refused_target_temperature_does_not_stop_a_temperature_series(capture, 
     capture._prepare_cooling(-10.0)
 
 
+def test_working_cooler_refuses_a_temperature_series(capture, clock):
+    # The cooler holds its target, so the series would wait without an end.
+    capture.automation_manifest['temperature_series'] = True
+    _cooler(capture, clock, lambda seconds: 20.0)
+    with pytest.raises(temperature.CoolingError, match='keeps the sensor at -10°C'):
+        capture._prepare_cooling(-10.0)
+    assert clock.now == 0
+
+
 def test_disconnected_camera_ends_the_cooling_wait(capture, clock):
     _cooler(capture, clock, lambda seconds: 20.0)
     capture.indiclient.disconnected = True
@@ -175,6 +184,57 @@ def test_second_camera_of_the_same_model_is_refused(capture, connected, allowed)
     assert not capture._miscDb.addCamera.called
 
 
+class _CuttingDriver:
+    """Cuts the frame for a binned image to whole steps and keeps it cut."""
+
+    def __init__(self, width, height, binning, refuses=False):
+        self.frame = [0, 0, width, height]
+        self.binning = binning
+        self.refuses = refuses
+        self.commands = 0
+
+    def setCcdBinning(self, binning):
+        self.commands += 1
+        self.binning = binning
+        self.frame[2] = self.frame[2] // (binning * 4) * binning * 4
+        self.frame[3] = self.frame[3] // (binning * 2) * binning * 2
+
+    def setCcdFrame(self, *frame):
+        self.commands += 1
+        if not self.refuses:
+            self.frame = list(frame)
+
+    def getCcdFrame(self):
+        return {name: {'current': value} for name, value in zip(('X', 'Y', 'WIDTH', 'HEIGHT'), self.frame)}
+
+    def getCcdBinning(self):
+        return {'current': self.binning}
+
+    def getCcdInfo(self):
+        return {'CCD_FRAME': self.getCcdFrame(), 'BINNING_INFO': self.getCcdBinning()}
+
+
+@pytest.mark.parametrize('live,planned,refuses,expected', (
+    ((9568, 6384, 4), (0, 0, 9576, 6388), False, ([0, 0, 9576, 6388], 1)),
+    # Another frame, an unchanged one and a camera without a planned frame are left alone.
+    ((4800, 3200, 1), (0, 0, 9576, 6388), False, None),
+    ((9576, 6388, 1), (0, 0, 9576, 6388), False, None),
+    ((9568, 6384, 4), None, False, None),
+    ((9568, 6384, 4), (0, 0, None, None), False, None),
+    ((9568, 6384, 4), (0, 0, 9576, 6388), True, ([0, 0, 9568, 6384], 1)),
+))
+def test_frame_cut_by_a_binned_normal_image_is_undone(capture, live, planned, refuses, expected):
+    driver = capture.indiclient = _CuttingDriver(*live, refuses=refuses)
+    capture.automation_manifest['source_frame'] = planned
+    info = capture._undo_frame_cut(driver.getCcdInfo())
+    assert info == driver.getCcdInfo()
+    if expected is None:
+        assert not driver.commands
+        assert (*driver.frame[2:], driver.binning) == live
+    else:
+        assert (driver.frame, driver.binning) == expected
+
+
 def test_series_restores_the_frame_before_the_plan_is_checked_again(capture, monkeypatch):
     steps = []
     capture._restore_camera_geometry = lambda: steps.append('restore')
@@ -182,6 +242,44 @@ def test_series_restores_the_frame_before_the_plan_is_checked_again(capture, mon
     capture._validate_automation_preflight = lambda capabilities: steps.append('check')
     capture._revalidate_temperature_series_plan()
     assert steps == ['restore', 'read', 'check']
+
+
+@pytest.mark.parametrize('target,readings,captured,planned', (
+    # one reading before every set, then the readings while waiting
+    (10.0, [20.0, 18.0, 16.0, 14.0, 12.0, 10.0], [20.0, 18.0, 16.0, 14.0, 12.0, 10.0], [6, 6, 6, 6, 6, 6]),
+    # A quick drop passes several steps: one set covers them all.
+    (10.0, [20.0, 12.5, 12.3, 12.1, 12.0, 10.0], [20.0, 12.5, 12.0, 10.0], [6, 4, 4, 4]),
+    (10.0, [20.0, 18.5, 5.0], [20.0, 5.0], [6, 2]),
+    # Small swings and a rise do not repeat a step.
+    (10.0, [20.0, 18.0, 18.4, 17.9, 19.0, 16.0, 9.0], [20.0, 18.0, 16.0, 9.0], [6, 6, 6, 4]),
+    (None, [20.0, 12.5, 12.3, 11.9, 9.9], [20.0, 12.5, 11.9, 9.9], [None, None, None, None]),
+))
+def test_series_captures_each_temperature_step_once(capture, target, readings, captured, planned):
+    remaining = iter(readings)
+    sets = []
+
+    def read():
+        value = next(remaining, None)
+        if value is None:
+            raise KeyboardInterrupt
+        capture.sensors_temp_av[darks_module.constants.SENSOR_TEMP_CCD_TEMP] = value
+        return value
+
+    capture._initialize = capture._pre_run_tasks = lambda: None
+    capture._sleep_interruptibly = lambda seconds: None
+    capture._read_temperature_series_value = read
+    capture.temp_delta = 2.0
+    capture.temperature_target = target
+    capture._run = lambda stacking_class: sets.append((
+        capture.sensors_temp_av[darks_module.constants.SENSOR_TEMP_CCD_TEMP],
+        capture._progress_planned_temperature_sets,
+    ))
+    try:
+        capture._run_temperature_series(IndiAllSkyDarksAverage)
+    except KeyboardInterrupt:
+        assert target is None
+    assert [temperature for temperature, _ in sets] == pytest.approx(captured)
+    assert [count for _, count in sets] == planned
 
 
 @pytest.mark.parametrize('completed,outcome', (
