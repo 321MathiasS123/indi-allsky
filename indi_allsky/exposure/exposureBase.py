@@ -120,8 +120,8 @@ class IndiAllSky_Exposure_Base(object):
                     base = tracking[2] if tracking and tracking[:2] == (exposure, gain) else exposure
                     self.recalculate_exposure(exposure, gain, previous_target * exposure / base, target_adu,
                                               target_adu, target_adu, 1.0)
-                    # A second calculation with the old gain would undo the correction.
-                    if not self.gain_min <= gain <= self.gain_max:
+                    # A second calculation with the old settings would undo the correction.
+                    if not self.gain_min <= gain <= self.gain_max or not self.exposure_min <= exposure <= self.exposure_max:
                         return adu, 0.0
                     ideal = base * target_adu / previous_target
                     if self.exposure_min <= ideal <= self.exposure_max and self._expUtils.GAIN_NEXT == gain:
@@ -165,11 +165,18 @@ class IndiAllSky_Exposure_Base(object):
         # There might be a race condition here if there is a day/night change but self.target_adu_found == True
 
         expected_binning = self._expected_binning()
+        exposure_out_of_bounds = current_exposure < self.exposure_min or current_exposure > self.exposure_max
         gain_out_of_bounds = current_gain < self.gain_min or current_gain > self.gain_max
         binning_mismatch = self._expUtils.BINNING_NEXT != expected_binning
 
         # Until we reach a good starting point, do not calculate a moving average
-        if adu <= target_adu_max and adu >= target_adu_min and not gain_out_of_bounds and not binning_mismatch:
+        if (
+            adu <= target_adu_max
+            and adu >= target_adu_min
+            and not exposure_out_of_bounds
+            and not gain_out_of_bounds
+            and not binning_mismatch
+        ):
             logger.warning('Found target value for exposure')
             self._current_adu_target = copy.copy(adu)
             self.target_adu_found = True

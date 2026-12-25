@@ -209,6 +209,19 @@ def test_moving_gain_does_not_cancel_in_band_target_correction():
     assert not obj.target_adu_found
 
 
+def test_moving_minimum_does_not_cancel_in_band_target_correction():
+    obj, t = controller()
+    obj._expUtils.GAIN_MIN_NIGHT = obj._expUtils.GAIN_MAX_NIGHT = 0
+    exposure = .01023
+    obj.compare_exposure(75, exposure, 0)
+    t.apply(-9.01)
+    expected = exposure * t.config['TARGET_ADU'] / 75
+    assert exposure < obj.exposure_min < expected
+    obj.compare_exposure(75, exposure, 0)
+    assert obj._expUtils.EXPOSURE_NEXT == pytest.approx(expected, abs=.000001)
+    assert not obj.target_adu_found
+
+
 def test_target_tracks_gradually_inside_tolerance_and_reverses_at_partial_night():
     obj, t = controller()
     obj._expUtils.GAIN_MIN_NIGHT = obj._expUtils.GAIN_MAX_NIGHT = 0
@@ -374,7 +387,9 @@ def test_capture_restart_obeys_camera_limit_and_current_blend(altitude, start, g
     tree = ast.parse((Path(__file__).resolve().parents[2] / 'indi_allsky/capture.py').read_text(encoding='utf-8'))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CaptureWorker')
     initialize = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_initialize')
-    block = next(n for n in initialize.body if isinstance(n, ast.If) and 'TWILIGHT_TRANSITION' in ast.unparse(n.test))
+    # Include the bounds checks between selecting and publishing the reused exposure.
+    checks = next(i for i, n in enumerate(initialize.body) if isinstance(n, ast.If) and ast.unparse(n.test) == 'config_exposure_def') + 1
+    publish = next(i for i, n in enumerate(initialize.body) if isinstance(n, ast.If) and 'EXPOSURE_CURRENT < 0' in ast.unparse(n.test))
     obj, _ = controller()
     obj._expUtils.EXPOSURE_MAX = .1
     worker = SimpleNamespace(config=config(), _expUtils=obj._expUtils, night=True,
@@ -382,12 +397,12 @@ def test_capture_restart_obeys_camera_limit_and_current_blend(altitude, start, g
     worker.config['TWILIGHT_TRANSITION']['DAY_ALT'] = start
     namespace = dict(self=worker, constants=constants, night_weight=night_weight, interpolate=interpolate,
                      day_altitude=day_altitude,
-                     exposure_minimum=exposure_minimum, maximum_exposure=.1, ccd_exposure_default=.05,
+                     exposure_minimum=exposure_minimum, maximum_exposure=.1, ccd_exposure_default=.05, ccd_gain_default=0,
                      exposure_class_str='exposure_basic', gain_day=0, gain_night=100, gain_moonmode=50,
                      transition_gain=transition_gain, ccd_info={'GAIN_INFO': gain_info})
-    exec(compile(ast.Module(body=[block], type_ignores=[]), 'capture-startup', 'exec'), namespace)
-    assert 0 < namespace['ccd_exposure_default'] <= .1
+    exec(compile(ast.Module(body=initialize.body[checks:publish], type_ignores=[]), 'capture-startup', 'exec'), namespace)
     expected = night_weight(altitude, -6 if start is None else start, -12)
+    assert namespace['ccd_exposure_default'] == max(.05, exposure_minimum(worker.config, obj._expUtils, True, weight=expected))
     assert namespace['ccd_gain_default'] == transition_gain(100 * expected, gain_info)
 
 
