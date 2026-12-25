@@ -3384,6 +3384,16 @@ def test_moon_mode_uses_the_gain_limit_of_its_exposure_controller(moon_gain, moo
     assert limits == {'night': 200, 'day': 200, 'moon': expected}
 
 
+def test_moon_mode_covers_a_day_gain_above_the_other_gains():
+    config = _config(EXPOSURE_MODE_DB_1_10)
+    config['CCD_CONFIG']['NIGHT']['GAIN'] = 100
+    config['CCD_CONFIG']['MOONMODE'].update(GAIN=50, BINNING=2)
+    config['CCD_CONFIG']['DAY']['GAIN'] = 250
+    _, plan = _plan(config, _capabilities())
+    # The day gain is the lower limit of the controller, also in moon mode.
+    assert max(target.gain for target in plan.targets if target.binning == 2) == 250
+
+
 def test_iso_exposure_mode_explains_why_gain_zero_cannot_be_used():
     with pytest.raises(ValueError, match='cannot use a gain of 0'):
         _plan(_config(EXPOSURE_MODE_ISO_1_100), _capabilities())
@@ -3433,6 +3443,25 @@ def test_masters_of_another_sensor_position_do_not_count():
     assert action((100, 50)) == 'none'
     assert action(None) == 'none'  # entries of older versions
     assert action((0, 0)) == 'rebuild'
+
+
+@pytest.mark.parametrize('cut,origin,action', (
+    ((8, 0), (0, 0), 'none'),
+    ((12, 4), (0, 0), 'none'),
+    ((8, 0), None, 'rebuild'),
+    ((8, 0), (8, 0), 'rebuild'),
+    ((32, 0), (0, 0), 'rebuild'),
+    ((-8, 0), (0, 0), 'rebuild'),
+))
+def test_masters_count_after_the_driver_has_cut_the_frame(cut, origin, action):
+    full = replace(_capabilities(), frame_x=0, frame_y=0, frame_width=3096, frame_height=2080)
+    config = _config(exposure_max=1)
+    config['CCD_CONFIG']['MOONMODE']['BINNING'] = 1
+    _, plan = _plan(config, full)
+    inventory = [replace(frame, origin=origin) for target in plan.targets for frame in _inventory_pair(target)]
+    _, plan = _plan(config, replace(full, frame_width=3096 - cut[0], frame_height=2080 - cut[1]))
+    assert analyze_dark_plan(plan, inventory, temperature=20).suggested_action == action
+    assert all(frame_matches_plan_profile(plan, frame) for frame in inventory) is (action == 'none')
 
 
 def test_new_masters_do_not_retire_those_of_another_sensor_position():
