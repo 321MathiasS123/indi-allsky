@@ -1005,6 +1005,8 @@ def IMAGE_LABEL_TEMPLATE_validator(form, field):
         'fan_status' : '',
         'wind_dir' : '',
         'rain_status' : '',
+        'rain_rate' : 0.0,
+        'rain_24h' : 0.0,
         'custom_1' : '',
         'custom_2' : '',
         'custom_3' : '',
@@ -1112,6 +1114,8 @@ def WEB_STATUS_TEMPLATE_validator(form, field):
         'fan_status'        : '',
         'wind_dir'          : '',
         'rain_status'       : '',
+        'rain_rate'         : 0.0,
+        'rain_24h'          : 0.0,
     }
 
 
@@ -3380,6 +3384,15 @@ def I2C_ADDRESS_validator(form, field):
         raise ValidationError('I2C address must be 0x7f or less')
 
 
+def TEMP_SENSOR__I2C_ADDRESS_validator(form, field):
+    classname_field = getattr(form, field.name.replace('_I2C_ADDRESS', '_CLASSNAME'))
+    if classname_field.data in form.non_i2c_sensors:
+        return
+    if not field.data or not field.data.strip():
+        raise ValidationError('I2C address is required')
+    I2C_ADDRESS_validator(form, field)
+
+
 def TEMP_SENSOR__OPENWEATHERMAP_APIKEY_validator(form, field):
     pass
 
@@ -4285,6 +4298,8 @@ class IndiAllskyConfigForm(FlaskForm):
         ),
         'Rain Sensors' : (
             ('blinka_rain_sensor_fc37', 'FC-37 Rain Sensor - digital (1 slot)'),
+            # A future I2C version should use the suffix (I2C) instead of (DO).
+            ('blinka_rain_sensor_wh_sp_rg', 'MISOL WH-SP-RG (DO) Tipping Bucket - pulse output (2 slots)'),
         ),
         'Remote' : (
             ('mqtt_broker_sensor', 'MQTT Broker Sensor - (10 slots)'),
@@ -5172,8 +5187,8 @@ class IndiAllskyConfigForm(FlaskForm):
     VIRTUALSKY__LONGITUDE_OFFSET        = FloatField('VirtualSky Longitude Offset', validators=[VIRTUALSKY__LONGITUDE_OFFSET_validator], widget=NumberInput(step=0.25))
     VIRTUALSKY__OFFSET_X                = IntegerField('X Offset', validators=[VIRTUALSKY__OFFSET_X_validator])
     VIRTUALSKY__OFFSET_Y                = IntegerField('Y Offset', validators=[VIRTUALSKY__OFFSET_Y_validator])
-    #VIRTUALSKY__FLIP_NS                 = BooleanField('Flip North/South')
-    #VIRTUALSKY__FLIP_EW                 = BooleanField('Flip East/West')
+    VIRTUALSKY__FLIP_H                 = BooleanField('Flip Overlay Horizontally')
+    VIRTUALSKY__FLIP_V                 = BooleanField('Flip Overlay Vertically')
     CIRCULAR_DISPLAY__ENABLE         = BooleanField('Enable Circular Display Output')
     CIRCULAR_DISPLAY__RESOLUTION     = SelectField('Resolution', choices=CIRCULAR_DISPLAY__RESOLUTION_choices, validators=[DataRequired(), CIRCULAR_DISPLAY__RESOLUTION_validator])
     CIRCULAR_DISPLAY__IMAGE_CIRCLE_DIAMETER  = IntegerField('Image Circle', validators=[CIRCULAR_DISPLAY__IMAGE_CIRCLE_DIAMETER_validator])
@@ -5240,42 +5255,42 @@ class IndiAllskyConfigForm(FlaskForm):
     TEMP_SENSOR__A_PIN_1             = StringField('Pin/Port 1', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__A_PIN_2             = StringField('Pin/Port 2', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__A_USER_VAR_SLOT     = SelectField('Sensor A Initial Slot', choices=SENSOR_USER_VAR_SLOT_choices, validators=[SENSOR_USER_VAR_SLOT_validator])
-    TEMP_SENSOR__A_I2C_ADDRESS       = StringField('I2C Address', validators=[DataRequired(), I2C_ADDRESS_validator])
+    TEMP_SENSOR__A_I2C_ADDRESS       = StringField('I2C Address', validators=[TEMP_SENSOR__I2C_ADDRESS_validator])
     TEMP_SENSOR__A_TITLE_TEMPLATE    = StringField('Chart Title Template', validators=[DataRequired(), TEMP_SENSOR__TITLE_TEMPLATE_validator])
     TEMP_SENSOR__B_CLASSNAME         = SelectField('Sensor B', choices=TEMP_SENSOR__CLASSNAME_choices, validators=[TEMP_SENSOR__CLASSNAME_validator])
     TEMP_SENSOR__B_LABEL             = StringField('Label', validators=[DataRequired(), TEMP_SENSOR__LABEL_validator])
     TEMP_SENSOR__B_PIN_1             = StringField('Pin/Port 1', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__B_PIN_2             = StringField('Pin/Port 2', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__B_USER_VAR_SLOT     = SelectField('Sensor B Initial Slot', choices=SENSOR_USER_VAR_SLOT_choices, validators=[SENSOR_USER_VAR_SLOT_validator])
-    TEMP_SENSOR__B_I2C_ADDRESS       = StringField('I2C Address', validators=[DataRequired(), I2C_ADDRESS_validator])
+    TEMP_SENSOR__B_I2C_ADDRESS       = StringField('I2C Address', validators=[TEMP_SENSOR__I2C_ADDRESS_validator])
     TEMP_SENSOR__B_TITLE_TEMPLATE    = StringField('Chart Title Template', validators=[DataRequired(), TEMP_SENSOR__TITLE_TEMPLATE_validator])
     TEMP_SENSOR__C_CLASSNAME         = SelectField('Sensor C', choices=TEMP_SENSOR__CLASSNAME_choices, validators=[TEMP_SENSOR__CLASSNAME_validator])
     TEMP_SENSOR__C_LABEL             = StringField('Label', validators=[DataRequired(), TEMP_SENSOR__LABEL_validator])
     TEMP_SENSOR__C_PIN_1             = StringField('Pin/Port 1', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__C_PIN_2             = StringField('Pin/Port 2', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__C_USER_VAR_SLOT     = SelectField('Sensor C Initial Slot', choices=SENSOR_USER_VAR_SLOT_choices, validators=[SENSOR_USER_VAR_SLOT_validator])
-    TEMP_SENSOR__C_I2C_ADDRESS       = StringField('I2C Address', validators=[DataRequired(), I2C_ADDRESS_validator])
+    TEMP_SENSOR__C_I2C_ADDRESS       = StringField('I2C Address', validators=[TEMP_SENSOR__I2C_ADDRESS_validator])
     TEMP_SENSOR__C_TITLE_TEMPLATE    = StringField('Chart Title Template', validators=[DataRequired(), TEMP_SENSOR__TITLE_TEMPLATE_validator])
     TEMP_SENSOR__D_CLASSNAME         = SelectField('Sensor D', choices=TEMP_SENSOR__CLASSNAME_choices, validators=[TEMP_SENSOR__CLASSNAME_validator])
     TEMP_SENSOR__D_LABEL             = StringField('Label', validators=[DataRequired(), TEMP_SENSOR__LABEL_validator])
     TEMP_SENSOR__D_PIN_1             = StringField('Pin/Port 1', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__D_PIN_2             = StringField('Pin/Port 2', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__D_USER_VAR_SLOT     = SelectField('Sensor D Initial Slot', choices=SENSOR_USER_VAR_SLOT_choices, validators=[SENSOR_USER_VAR_SLOT_validator])
-    TEMP_SENSOR__D_I2C_ADDRESS       = StringField('I2C Address', validators=[DataRequired(), I2C_ADDRESS_validator])
+    TEMP_SENSOR__D_I2C_ADDRESS       = StringField('I2C Address', validators=[TEMP_SENSOR__I2C_ADDRESS_validator])
     TEMP_SENSOR__D_TITLE_TEMPLATE    = StringField('Chart Title Template', validators=[DataRequired(), TEMP_SENSOR__TITLE_TEMPLATE_validator])
     TEMP_SENSOR__E_CLASSNAME         = SelectField('Sensor E', choices=TEMP_SENSOR__CLASSNAME_choices, validators=[TEMP_SENSOR__CLASSNAME_validator])
     TEMP_SENSOR__E_LABEL             = StringField('Label', validators=[DataRequired(), TEMP_SENSOR__LABEL_validator])
     TEMP_SENSOR__E_PIN_1             = StringField('Pin/Port 1', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__E_PIN_2             = StringField('Pin/Port 2', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__E_USER_VAR_SLOT     = SelectField('Sensor E Initial Slot', choices=SENSOR_USER_VAR_SLOT_choices, validators=[SENSOR_USER_VAR_SLOT_validator])
-    TEMP_SENSOR__E_I2C_ADDRESS       = StringField('I2C Address', validators=[DataRequired(), I2C_ADDRESS_validator])
+    TEMP_SENSOR__E_I2C_ADDRESS       = StringField('I2C Address', validators=[TEMP_SENSOR__I2C_ADDRESS_validator])
     TEMP_SENSOR__E_TITLE_TEMPLATE    = StringField('Chart Title Template', validators=[DataRequired(), TEMP_SENSOR__TITLE_TEMPLATE_validator])
     TEMP_SENSOR__F_CLASSNAME         = SelectField('Sensor F', choices=TEMP_SENSOR__CLASSNAME_choices, validators=[TEMP_SENSOR__CLASSNAME_validator])
     TEMP_SENSOR__F_LABEL             = StringField('Label', validators=[DataRequired(), TEMP_SENSOR__LABEL_validator])
     TEMP_SENSOR__F_PIN_1             = StringField('Pin/Port 1', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__F_PIN_2             = StringField('Pin/Port 2', validators=[DEVICE_PIN_NAME_validator])
     TEMP_SENSOR__F_USER_VAR_SLOT     = SelectField('Sensor F Initial Slot', choices=SENSOR_USER_VAR_SLOT_choices, validators=[SENSOR_USER_VAR_SLOT_validator])
-    TEMP_SENSOR__F_I2C_ADDRESS       = StringField('I2C Address', validators=[DataRequired(), I2C_ADDRESS_validator])
+    TEMP_SENSOR__F_I2C_ADDRESS       = StringField('I2C Address', validators=[TEMP_SENSOR__I2C_ADDRESS_validator])
     TEMP_SENSOR__F_TITLE_TEMPLATE    = StringField('Chart Title Template', validators=[DataRequired(), TEMP_SENSOR__TITLE_TEMPLATE_validator])
     TEMP_SENSOR__FC37_ACTIVE_LOW     = BooleanField('Rain Sensor FC-37 - Invert logic')
     TEMP_SENSOR__OPENWEATHERMAP_APIKEY = PasswordField('OpenWeatherMap API Key', widget=PasswordInput(hide_value=False), validators=[TEMP_SENSOR__OPENWEATHERMAP_APIKEY_validator], render_kw={'autocomplete' : 'new-password'})
@@ -5467,6 +5482,13 @@ class IndiAllskyConfigForm(FlaskForm):
         self.CHARTS__CUSTOM_SLOT_7.choices = self.CUSTOM_CHART_choices
         self.CHARTS__CUSTOM_SLOT_8.choices = self.CUSTOM_CHART_choices
         self.CHARTS__CUSTOM_SLOT_9.choices = self.CUSTOM_CHART_choices
+
+
+    @property
+    def non_i2c_sensors(self):
+        from ..devices import sensors as indi_allsky_sensors
+        return [name for name in indi_allsky_sensors.__all__
+                if not getattr(indi_allsky_sensors, name).METADATA.get('i2c', True)]
 
 
     def validate(self):
@@ -10113,8 +10135,8 @@ class IndiAllskyVirtualSkyHelperForm(FlaskForm):
     SHOWSTARLABELS          = BooleanField('Star Labels')
     SHOWPLANETS             = BooleanField('Show Planets')
     SHOWPLANETLABELS        = BooleanField('Planet Labels')
-    #FLIP_NS                 = BooleanField('Flip North/South')
-    #FLIP_EW                 = BooleanField('Flip East/West')
+    FLIP_H                  = BooleanField('Flip Overlay Horizontally')
+    FLIP_V                  = BooleanField('Flip Overlay Vertically')
 
 
 class IndiAllskyCameraSimulatorForm(FlaskForm):
