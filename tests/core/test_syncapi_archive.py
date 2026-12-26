@@ -310,9 +310,14 @@ def test_corrupt_unacknowledged_file_is_replaced(sync_env):
         env.models.IndiAllSkyDbImageTable.query.one().getFilesystemPath().write_bytes(b'corrupt')
     env.calls.clear()
     assert env.run()['state'] == 'complete'
-    assert len(media_puts(env)) == 2
+    # The receiver replaces the image in place and keeps its intact thumbnail.
+    assert len(media_puts(env)) == 1
     with env.nas.app_context():
-        assert env.models.IndiAllSkyDbThumbnailTable.query.one().uuid == thumb.uuid
+        received = env.models.IndiAllSkyDbImageTable.query.one().getFilesystemPath()
+        assert received.read_bytes() == image.getFilesystemPath().read_bytes()
+        thumbnail = env.models.IndiAllSkyDbThumbnailTable.query.one()
+        assert thumbnail.uuid == thumb.uuid
+        assert thumbnail.getFilesystemPath().exists()
 
 
 def test_filter_missing_remote_hidden_unfinished(sync_env):

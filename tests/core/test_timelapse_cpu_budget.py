@@ -52,7 +52,7 @@ def build_command(tmp_path, setting, extra_options):
     source = tmp_path / 'source.jpg'
     source.write_bytes(b'image')
     video = tmp_path / 'video.mp4'
-    preprocessor = SimpleNamespace(main=Mock(), seqfolder=tmp_path)
+    preprocessor = SimpleNamespace(main=Mock(), seqfolder=tmp_path, image_file_type='jpg')
     def encode(*args, **kwargs):
         video.write_bytes(b'video')
         return SimpleNamespace(stdout=b'')

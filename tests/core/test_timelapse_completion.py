@@ -37,7 +37,10 @@ def load_class(path, name, namespace, methods=None):
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
     if methods is not None:
         node.bases = []
-        node.body = [n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in methods]
+        # Keep class constants, which the selected methods may use.
+        node.body = [n for n in node.body
+                     if (isinstance(n, ast.FunctionDef) and n.name in methods)
+                     or (isinstance(n, ast.Assign) and n.targets[0].id == 'TASK_ACTIONS')]
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(ROOT / path), 'exec'), namespace)
     return namespace[name]
 
