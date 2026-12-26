@@ -241,11 +241,7 @@ class SyncApiBaseView(BaseView):
                 if self.model == IndiAllSkyDbImageTable:
                     # Image uploads store the source's own wall clock. Rows
                     # received before that change use the date above.
-                    source_zone = timezone(timedelta(seconds=metadata['utc_offset']))
-                    timestamp = metadata['createDate']
-                    if db.engine.dialect.name in ('mysql', 'mariadb'):
-                        timestamp = math.floor(timestamp)
-                    created_dates.add(datetime.fromtimestamp(timestamp, source_zone).replace(tzinfo=None))
+                    created_dates.add(self.sourceWallClock(metadata['createDate'], metadata['utc_offset']))
                 query = query.filter(self.model.createDate.in_(created_dates))
             entries = query.order_by(self.model.id).all()
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
@@ -278,6 +274,13 @@ class SyncApiBaseView(BaseView):
         if db.engine.dialect.name in ('mysql', 'mariadb'):
             timestamp = math.floor(timestamp)
         return datetime.fromtimestamp(timestamp)
+
+
+    def sourceWallClock(self, timestamp, utc_offset):
+        # The date an image has at the source, with the same precision as above.
+        if db.engine.dialect.name in ('mysql', 'mariadb'):
+            timestamp = math.floor(timestamp)
+        return datetime.fromtimestamp(timestamp, timezone(timedelta(seconds=utc_offset))).replace(tzinfo=None)
 
 
     def processPost(self, camera, metadata, tmp_file_p, overwrite=False):
@@ -755,8 +758,7 @@ class SyncApiImageView(SyncApiBaseImageView):
             wire_offset = image_capture_offset(None, image_metadata.get('utc_offset'))
             if wire_offset is None:
                 raise EntryError('Invalid camera UTC offset')
-            wire_zone = timezone(timedelta(seconds=wire_offset))
-            wall = datetime.fromtimestamp(image_metadata['createDate'], wire_zone).replace(tzinfo=None)
+            wall = self.sourceWallClock(image_metadata['createDate'], wire_offset)
             offset = image_capture_offset(image_metadata.get('data'), wire_offset)
             epoch = int(wall.replace(tzinfo=timezone(timedelta(seconds=offset))).timestamp())
 
