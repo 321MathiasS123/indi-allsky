@@ -141,7 +141,7 @@ def config_store():
                  and n.name in ('IndiAllSkyConfigBase', 'IndiAllSkyConfig')]
     app = Flask(__name__)
     app.config['WTF_CSRF_ENABLED'] = False
-    scope = dict(OrderedDict=OrderedDict, Path=Path, app=app, datetime=datetime,
+    scope = dict(__name__='indi_allsky.config', __package__='indi_allsky', OrderedDict=OrderedDict, Path=Path, app=app, datetime=datetime,
                  timezone=timezone, ConfigSaveException=ConfigSaveException,
                  IndiAllSkyDbUserTable=MagicMock())
     exec(compile(tree, str(path), 'exec'), scope)

@@ -135,8 +135,8 @@ VALIDATOR_TEST_CASES = [
     ),
     (
         forms.CCD_EXPOSURE_TIMEOUT_validator,
-        [120, 180, 300],
-        [119, 0, -1, "string", 120.5],
+        [0, 119, 120, 180, 300],
+        [-1, "string", 120.5],
     ),
     (
         forms.EXPOSURE_PERIOD_validator,

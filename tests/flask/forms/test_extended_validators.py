@@ -113,8 +113,7 @@ def test_ccd_validators():
         f_mod.CAMERA_SQM__EXPOSURE_validator(DummyForm(), DummyField(-1.0))
 
     f_mod.CCD_EXPOSURE_TIMEOUT_validator(DummyForm(), DummyField(180))
-    with pytest.raises(ValidationError):
-        f_mod.CCD_EXPOSURE_TIMEOUT_validator(DummyForm(), DummyField(30))
+    f_mod.CCD_EXPOSURE_TIMEOUT_validator(DummyForm(), DummyField(0))
     with pytest.raises(ValidationError):
         f_mod.CCD_EXPOSURE_TIMEOUT_validator(DummyForm(), DummyField(-5))
 

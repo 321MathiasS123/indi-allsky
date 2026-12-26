@@ -515,6 +515,8 @@ def get_base_payload():
         'MQTTPUBLISH__PASSWORD': '',
         'MQTTPUBLISH__BASE_TOPIC': 'indi-allsky',
         'MQTTPUBLISH__QOS': 0,
+        'MQTTPUBLISH__CONNECT_TIMEOUT': 10.0,
+        'MQTTPUBLISH__RETRIES': 2,
         'MQTTPUBLISH__TLS': True,
         'MQTTPUBLISH__CERT_BYPASS': True,
         'MQTTPUBLISH__PUBLISH_IMAGE': True,

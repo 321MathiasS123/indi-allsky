@@ -321,7 +321,7 @@ def test_paho_mqtt_put(tmp_path):
         cert_bypass=False,
     )
 
-    with patch('paho.mqtt.publish.multiple') as mock_pub:
+    with patch.object(paho_mqtt, '_publish_multiple') as mock_pub:
         # publish_image=True
         mqtt_client.put(
             local_file=str(local_file),
@@ -391,7 +391,7 @@ def test_paho_mqtt_put_exceptions(tmp_path, raised_exc, expected_exc):
         cert_bypass=False,
     )
 
-    with patch('paho.mqtt.publish.multiple', side_effect=raised_exc):
+    with patch.object(paho_mqtt, '_publish_multiple', side_effect=raised_exc):
         with pytest.raises(expected_exc):
             mqtt_client.put(
                 local_file=str(local_file),

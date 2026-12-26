@@ -95,7 +95,8 @@ def test_indi_allsky_initialization(create_allsky_instance, tmp_path):
 
     allsky.sigterm_handler_main(signal.SIGTERM, None)
     assert allsky._shutdown is True
-    assert allsky._terminate is True
+    # A stop finishes the captured images first instead of killing the workers.
+    assert allsky._terminate is False
 
     allsky.sigint_handler_main(signal.SIGINT, None)
     assert allsky._shutdown is True
@@ -262,14 +263,21 @@ def test_indi_allsky_capture_worker_start_stop(create_allsky_instance):
     mock_worker.is_alive.return_value = False
     allsky._stopCaptureWorker()  # not alive check
 
+    # The worker ends as soon as the stop waits for it.
+    def join(timeout=None):
+        mock_worker.is_alive.return_value = False
+
+    mock_worker.join.side_effect = join
     mock_worker.is_alive.return_value = True
     allsky._terminate = False
-    allsky._stopCaptureWorker()
+    with patch.object(allsky, '_startImageWorker'):
+        allsky._stopCaptureWorker()
     mock_worker.terminate.assert_not_called()
     mock_worker.join.assert_called_once()
     assert allsky.capture_q.get() == {'stop': True}
 
     mock_worker.join.reset_mock()
+    mock_worker.is_alive.return_value = True
     allsky._terminate = True
     allsky._stopCaptureWorker()
     mock_worker.terminate.assert_called_once()
@@ -308,11 +316,11 @@ def test_indi_allsky_image_worker_start_stop(create_allsky_instance, app):
     allsky._stopImageWorker()
 
     allsky.image_worker = mock_worker
+    allsky._terminate = True
     mock_worker.is_alive.return_value = False
     allsky._stopImageWorker()
 
-    mock_worker.is_alive.return_value = True
-    allsky._terminate = True
+    mock_worker.is_alive.side_effect = [True, True, True, False]
     allsky._stopImageWorker()
     mock_worker.terminate.assert_called_once()
     mock_worker.join.assert_called_once()
@@ -358,6 +366,29 @@ def test_indi_allsky_video_worker_start_stop(create_allsky_instance, app):
     mock_worker.terminate.assert_called_once()
     mock_worker.join.assert_called_once()
     assert allsky.video_q.get() == {'stop': True}
+
+
+def test_video_worker_restart_ignores_a_half_read_message(create_allsky_instance):
+    allsky = create_allsky_instance()
+
+    with patch('indi_allsky.video.VideoWorker') as mock_worker_cls:
+        mock_worker_cls.return_value.is_alive.return_value = False
+        allsky._startVideoWorker()
+        first_q = mock_worker_cls.call_args.kwargs['misc_q']
+        assert first_q is allsky.misc_q
+
+        # The first worker ended after it had read the size of this message.
+        first_q.put({'stop': True})
+        assert first_q._poll(5)
+        first_q._reader._recv(4)
+
+        allsky._startVideoWorker()
+        second_q = mock_worker_cls.call_args.kwargs['misc_q']
+
+    assert mock_worker_cls.return_value.start.call_count == 2
+    assert second_q is allsky.misc_q
+    second_q.put({'task_id': 1})
+    assert second_q.get(timeout=5) == {'task_id': 1}
 
 
 def test_indi_allsky_sensor_worker_start_stop(create_allsky_instance, app):

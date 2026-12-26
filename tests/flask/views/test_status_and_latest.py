@@ -242,6 +242,7 @@ def test_json_latest_image_view_branches(flask_app, view_db, tmp_path):
     # 2. Focus mode enabled branch
     with flask_app.test_request_context('/js/latest_image_view?camera_id=1&limit_s=900'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': True, 'IMAGE_FILE_TYPE': 'jpg', 'IMAGE_FOLDER': str(tmp_path)}
         (tmp_path / 'latest.jpg').touch()
         data = view.get_objects()
@@ -250,6 +251,7 @@ def test_json_latest_image_view_branches(flask_app, view_db, tmp_path):
     # 3. Capture pause branch
     with flask_app.test_request_context('/js/latest?camera_id=1'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': False}
         view.camera_now = datetime.now()
         view.web_nonlocal_images = False
@@ -261,6 +263,7 @@ def test_json_latest_image_view_branches(flask_app, view_db, tmp_path):
     # 4. Daytime branches (night=0)
     with flask_app.test_request_context('/js/latest?camera_id=1&night=0'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': False, 'IMAGE_FILE_TYPE': 'jpg', 'IMAGE_FOLDER': '/tmp'}
         view.camera_now = datetime.now()
         view.web_nonlocal_images = False
@@ -282,6 +285,7 @@ def test_json_latest_image_view_branches(flask_app, view_db, tmp_path):
 def test_json_latest_image_view_get_latest_image(flask_app, view_db):
     with flask_app.app_context():
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.camera_now = datetime.now()
         view.web_nonlocal_images = False
         view.s3_prefix = ''
@@ -325,6 +329,7 @@ def test_json_latest_image_view_more_branches(flask_app, view_db):
     # 1. web_nonlocal_images no_image_message extra text
     with flask_app.test_request_context('/js/latest?camera_id=1'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': False}
         view.camera_now = datetime.now()
         view.web_nonlocal_images = True
@@ -337,6 +342,7 @@ def test_json_latest_image_view_more_branches(flask_app, view_db):
     # 2. Focus mode image missing / outdated
     with flask_app.test_request_context('/js/latest?camera_id=1'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': True, 'IMAGE_FILE_TYPE': 'jpg', 'IMAGE_FOLDER': '/tmp/nonexistent_folder_xyz'}
         with patch.object(view, 'getLatestImage', return_value={'url': None}):
             data = view.get_objects()
@@ -345,6 +351,7 @@ def test_json_latest_image_view_more_branches(flask_app, view_db):
     # 3. Daytime capture with non-local images verify_admin_network fail
     with flask_app.test_request_context('/js/latest?camera_id=1&night=0'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': False, 'IMAGE_FILE_TYPE': 'jpg', 'IMAGE_FOLDER': '/tmp'}
         view.camera_now = datetime.now()
         view.sun_set_date = datetime.now() + timedelta(hours=1)
@@ -366,6 +373,7 @@ def test_json_latest_image_view_more_branches(flask_app, view_db):
 
         with flask_app.test_request_context('/js/latest?camera_id=1&night=0'):
             view = JsonLatestImageView()
+            view.capture_health_enabled = False  # has its own tests
             view.indi_allsky_config = {'FOCUS_MODE': False, 'IMAGE_FILE_TYPE': 'jpg', 'IMAGE_FOLDER': temp_dir.name}
             view.camera_now = datetime.now()
             view.sun_set_date = datetime.now() + timedelta(hours=1)
@@ -390,6 +398,7 @@ def test_json_latest_image_view_more_branches(flask_app, view_db):
     # 5. Database image URL population
     with flask_app.test_request_context('/js/latest?camera_id=1'):
         view = JsonLatestImageView()
+        view.capture_health_enabled = False  # has its own tests
         view.indi_allsky_config = {'FOCUS_MODE': False}
         view.camera_now = datetime.now()
         view.web_nonlocal_images = False

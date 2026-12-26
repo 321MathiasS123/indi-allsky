@@ -98,8 +98,8 @@ def test_ccd_and_exposure_validators_ranges():
     # CCD_EXPOSURE_TIMEOUT_validator
     with pytest.raises(ValidationError, match='Please enter valid number'):
         forms.CCD_EXPOSURE_TIMEOUT_validator(None, DummyField(120.5))
-    with pytest.raises(ValidationError, match='Timeout must be 120 or more'):
-        forms.CCD_EXPOSURE_TIMEOUT_validator(None, DummyField(100))
+    with pytest.raises(ValidationError, match='Timeout must be 0'):
+        forms.CCD_EXPOSURE_TIMEOUT_validator(None, DummyField(-1))
     forms.CCD_EXPOSURE_TIMEOUT_validator(None, DummyField(150))
 
     # EXPOSURE_PERIOD_validator

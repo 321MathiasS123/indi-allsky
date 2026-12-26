@@ -9,7 +9,8 @@ const template = fs.readFileSync(path.join(__dirname, '../../indi_allsky/flask/t
 const start = template.indexOf('const field_names = [');
 const end = template.indexOf('function setBrowserLocationStatus(');
 assert.ok(start >= 0 && end > start);
-const script = template.slice(start, end);
+// Values that the server fills in are not needed here.
+const script = template.slice(start, end).replace(/\{\{.*?\}\}/g, '[]');
 
 for (const [latitude, longitude] of [['50.12678', '8.07654'], ['0', '0'], ['', '']]) {
     test(`save submits map overrides ${JSON.stringify([latitude, longitude])}`, () => {
@@ -25,7 +26,7 @@ for (const [latitude, longitude] of [['50.12678', '8.07654'], ['0', '0'], ['', '
             val: () => values[selector] ?? '',
             prop: () => false,
             on: (event, handler) => handlers.set(`${selector}:${event}`, handler),
-            css() {}, hide() {}, remove() {}, removeClass() {}, attr() {}, html() {},
+            css() {}, hide() {}, remove() {}, removeClass() {}, toggleClass() {}, attr() {}, html() {},
         });
         $.ajax = (request) => requests.push(request);
         vm.runInNewContext(script, {
