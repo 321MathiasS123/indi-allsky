@@ -121,6 +121,7 @@ json.dump(_test_config, _tmp_config)
 _tmp_config.close()
 os.environ["INDI_ALLSKY_FLASK_CONFIG"] = _tmp_config.name
 
+from indi_allsky.config import IndiAllSkyConfigBase as _IndiAllSkyConfigBase
 from indi_allsky.flask import create_app, db as _db
 from indi_allsky.flask.models import *  # noqa: F401, F403
 
@@ -169,6 +170,23 @@ def reset_rate_limiter():
     yield
     with _RATE_LIMIT_LOCK:
         _RATE_LIMIT_BUCKETS.clear()
+
+
+@pytest.fixture(autouse=True)
+def restore_default_config():
+    """Undo changes to the shared default configuration between tests.
+
+    IndiAllSkyConfig copies the defaults only one level deep, so a view test
+    that edits a nested setting would change it for all later tests.
+    """
+    import copy
+
+    defaults = _IndiAllSkyConfigBase._base_config
+    original = copy.deepcopy(defaults)
+    yield
+    if defaults != original:
+        defaults.clear()
+        defaults.update(original)
 
 
 @pytest.fixture(autouse=True)
