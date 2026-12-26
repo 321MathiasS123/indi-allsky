@@ -258,13 +258,13 @@ def test_disabled_legacy_boundaries_match_main(missing):
 
 
 @pytest.mark.parametrize('missing', [False, True])
-@pytest.mark.parametrize('name,minimum,expected', [
-    ('exposure_autogain_exp_prio_db_1_10', 100, 9.0),
-    ('exposure_autogain_exp_prio_db', 6, 3.582964534981475),
-    ('exposure_autogain_exp_prio_iso', 200, 3.6),
-    ('exposure_autogain_exp_prio_iso_1_100', 2, 3.6),
+@pytest.mark.parametrize('name,minimum', [
+    ('exposure_autogain_exp_prio_db_1_10', 100),
+    ('exposure_autogain_exp_prio_db', 6),
+    ('exposure_autogain_exp_prio_iso', 200),
+    ('exposure_autogain_exp_prio_iso_1_100', 2),
 ])
-def test_disabled_nonzero_gain_floor_matches_main(name, minimum, expected, missing):
+def test_disabled_nonzero_gain_floor_reduces_only_exposure(name, minimum, missing):
     instance = controller(name)
     if missing:
         instance.config.pop('HIGHLIGHT_PROTECTION')
@@ -272,7 +272,7 @@ def test_disabled_nonzero_gain_floor_matches_main(name, minimum, expected, missi
         instance.config['HIGHLIGHT_PROTECTION']['ENABLE'] = False
     instance._expUtils.GAIN_MIN_NIGHT = minimum
     instance._expUtils.GAIN_MAX_NIGHT = minimum * 4
-    assert instance.reduce_gain(1, minimum, .9)[0] == pytest.approx(expected)
+    assert instance.reduce_gain(1, minimum, .9)[0] == pytest.approx(.9)
 
 
 @pytest.mark.parametrize('ratio,expected', [(1, 1), (1.01, .995), (1.1, .95), (1.2, .9), (1.3, .85), (1.4, .8), (100, .6)])

@@ -422,6 +422,12 @@
         <div class="tw:card tw:bg-base-200 tw:border tw:border-base-300 tw:rounded-[var(--radius-box)] shadow-sm">
             <div class="tw:card-body tw:p-6 tw:flex tw:flex-col tw:gap-4">
                 <span class="tw:text-[0.625rem] tw:font-bold tw:uppercase tw:tracking-widest tw:text-base-content/50">Specific Sensor Hardware Adjustments (Heaters & Logic)</span>
+                <p class="tw:text-xs tw:text-base-content/60">
+                    MISOL WH-SP-RG (DO) uses Pin/Port 1 and two consecutive user slots:
+                    Rain Rate (last hour, mm/hr) and Rain 24h (mm), at 0.3 mm per tip.
+                    Use {rain_rate:0.1f} and {rain_24h:0.1f} in image labels.
+                    Recorded tips survive restarts; rain while the service is stopped cannot be measured.
+                </p>
 
                 <!-- FC37 & DHT PulseIO -->
                 <div class="tw:grid tw:grid-cols-1 sm:tw:grid-cols-2 tw:gap-4 tw:py-3 tw:border-b tw:border-base-300/60">
@@ -617,7 +623,7 @@
                     <div class="tw:flex tw:flex-col tw:gap-1">
                         <span class="tw:text-[0.625rem] tw:font-bold tw:uppercase tw:text-base-content/80">{{ form_config.TEMP_SENSOR__LUX_MAGNITUDE_OFFSET.label.text }}</span>
                         {{ form_config.TEMP_SENSOR__LUX_MAGNITUDE_OFFSET(class='tw:input tw:input-bordered tw:input-sm tw:h-11 tw:bg-base-100 tw:text-base-content tw:w-full') }}
-                        <span class="tw:text-[0.625rem] tw:text-base-content/40">Offset added when converting lux readings to sky magnitude.</span>
+                        <span class="tw:text-[0.625rem] tw:text-base-content/40">Set this offset using a reference meter for absolute sky magnitude. Until calibrated, use the lux reading and its trend.</span>
                         <div id="TEMP_SENSOR__LUX_MAGNITUDE_OFFSET-error" class="tw:text-error tw:text-xs tw:mt-1" style="display: none;"></div>
                     </div>
                 </div>

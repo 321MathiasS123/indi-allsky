@@ -165,7 +165,7 @@ class IndiAllSky(object):
         ### temperature values in this array should always be in Celsius
         # 0 ccd temp
         # 1-9 reserved for future use
-        # 10-89 system temperatures
+        # 10-59 system temperatures
         self.sensors_temp_av = Array('f', [0.0 for x in range(60)])
 
         # sensors (temp, humidity, wind, sqm, etc)
@@ -736,12 +736,10 @@ class IndiAllSky(object):
 
 
         if self.video_worker_idx > 0:
-            # Clear stale misc_q items and orphaned VIDEO tasks when respawning VideoWorker
-            while True:
-                try:
-                    self.misc_q.get(False)
-                except queue.Empty:
-                    break
+            # Drop stale misc_q items and orphaned VIDEO tasks when respawning VideoWorker.
+            # The old queue cannot be emptied: a worker that ended while it was reading
+            # leaves half a message in it.
+            self.misc_q = Queue()
 
             with app.app_context():
                 orphaned_video = IndiAllSkyDbTaskQueueTable.query\
@@ -1512,6 +1510,11 @@ class IndiAllSky(object):
 
 
     def _getFolderFilesByExt(self, folder, file_list, extension_list=None):
+        """Recursively append matching files under folder to file_list.
+
+        Matches extension_list, or the configured image type if it is empty or
+        omitted.
+        """
         if not extension_list:
             extension_list = [self.config['IMAGE_FILE_TYPE']]
 

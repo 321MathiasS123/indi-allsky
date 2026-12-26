@@ -402,6 +402,7 @@ def test_image_save_hooks_temp_display_and_wait_errors(image_worker, tmp_path):
     image_worker.config['IMAGE_SAVE_HOOK_POST'] = str(script_p)
     image_worker.config['TEMP_DISPLAY'] = 'f'
     image_worker.sensors_temp_av[0] = 20.0
+    image_worker.sensors_temp_av.set_frame({'capture_temperature': 20.0})
     image_worker.image_processor.update_astrometric_data(datetime.now())
 
     # 1. Line 2792: Fahrenheit in pre-hook env

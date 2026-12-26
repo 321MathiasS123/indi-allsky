@@ -624,6 +624,8 @@ def test_indi_get_ccd_gain_all_drivers(indi_client):
 def test_indi_set_ccd_gain_all_drivers(indi_client):
     dev = MockIndiDevice('CCD')
     indi_client.ccd_device = dev
+    # The ISO names of a camera belong to that camera only.
+    indi_client._IndiClient__canon_gain_to_iso = {}
 
     with patch.object(indi_client, 'configureDevice') as mock_conf:
         # 1. asi / toupcam
@@ -652,9 +654,11 @@ def test_indi_set_ccd_gain_all_drivers(indi_client):
         indi_client.setCcdGain(400)
         assert mock_conf.call_args[0][1]['SWITCHES']['CCD_ISO']['on'] == ['ISO4']
 
-        # KeyError fallback
+        # An unknown gain uses the nearest supported ISO
         indi_client.setCcdGain(9999)
-        assert mock_conf.call_args[0][1]['SWITCHES']['CCD_ISO']['on'] == ['ISO1']
+        assert mock_conf.call_args[0][1]['SWITCHES']['CCD_ISO']['on'] == ['ISO4']
+
+        indi_client._IndiClient__canon_gain_to_iso = {}
 
         # 5. sx / webcam
         dev._exec = 'indi_sx_ccd'
