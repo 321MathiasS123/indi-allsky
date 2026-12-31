@@ -18,6 +18,7 @@ from wtforms import BooleanField, FloatField
 from wtforms.validators import ValidationError
 from wtforms.widgets import NumberInput
 
+from indi_allsky.sensor_slots import SENSOR_DEFAULTS, sensor_form_data
 from indi_allsky.twilight import day_altitude
 from indi_allsky.exceptions import ConfigSaveException
 
@@ -120,13 +121,14 @@ def test_older_clients_validate_the_retained_transition_interval(form_class, sav
     tree = ast.parse((ROOT / 'views.py').read_text(encoding='utf-8'))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AjaxConfigView')
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'dispatch_request')
-    setup = compile(ast.Module(body=method.body[:3], type_ignores=[]), 'ajax-form-setup', 'exec')
+    setup = compile(ast.Module(body=method.body[:4], type_ignores=[]), 'ajax-form-setup', 'exec')
     app = Flask(__name__)
     app.config['WTF_CSRF_ENABLED'] = False
     with app.test_request_context():
         namespace = dict(self=SimpleNamespace(indi_allsky_config={
             'TWILIGHT_TRANSITION': {'ENABLE': True, 'DAY_ALT': saved_day, 'NIGHT_ALT': -15}}),
-            request=SimpleNamespace(json={'NIGHT_SUN_ALT_DEG': -20}), IndiAllskyConfigForm=form_class)
+            request=SimpleNamespace(json={'NIGHT_SUN_ALT_DEG': -20}), IndiAllskyConfigForm=form_class,
+            sensor_form_data=sensor_form_data)
         exec(setup, namespace)
         assert namespace['form_config'].validate() == valid
         assert namespace['form_config'].TWILIGHT_TRANSITION__ENABLE.data
@@ -142,7 +144,7 @@ def config_store():
     app = Flask(__name__)
     app.config['WTF_CSRF_ENABLED'] = False
     scope = dict(__name__='indi_allsky.config', __package__='indi_allsky', OrderedDict=OrderedDict, Path=Path, app=app, datetime=datetime,
-                 timezone=timezone, ConfigSaveException=ConfigSaveException,
+                 timezone=timezone, ConfigSaveException=ConfigSaveException, SENSOR_DEFAULTS=SENSOR_DEFAULTS,
                  IndiAllSkyDbUserTable=MagicMock())
     exec(compile(tree, str(path), 'exec'), scope)
     cls = scope['IndiAllSkyConfig']

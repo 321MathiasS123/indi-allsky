@@ -31,6 +31,10 @@ from ..version import __version__
 from .. import constants
 from .. import asi676mc
 from .. import asi676mc_calibration
+from ..charts import (BUILTIN_CHARTS, build_chart_data, chart_configuration, chart_definitions,
+                      chart_editor_context, chart_overlay_context, chart_page_context,
+                      validate_chart_configuration)
+from ..sensor_slots import SENSOR_LETTERS, SENSOR_FIELDS, sensor_form_data
 from .. import dark_automation
 from ..capture_health import capture_health_status
 from ..capture_health import capture_stale_seconds
@@ -122,6 +126,7 @@ from sqlalchemy.sql.expression import false as sa_false
 from sqlalchemy.sql.expression import null as sa_null
 
 from .forms import IndiAllskyConfigForm
+from .forms import IndiAllskyChartConfigForm
 from .forms import IndiAllskyImageViewer
 from .forms import IndiAllskyImageViewerPreload
 from .forms import IndiAllskyFitsImageViewer
@@ -334,6 +339,10 @@ class IndexCanvasView(TemplateView):
         refreshInterval_ms = math.ceil(self.indi_allsky_config.get('CCD_EXPOSURE_MAX', 15.0)) * 1000
         context['refreshInterval'] = refreshInterval_ms + 1000  # additional time for exposures to download
         context['dataRefreshInterval'] = min(context['refreshInterval'], 15000)
+
+        context['chart_overlays'] = chart_overlay_context(
+            self.indi_allsky_config, self.camera.data, is_local=self.camera.local,
+            browser_overlays=self.latest_image_view == 'indi_allsky.js_latest_image_view')
 
         return context
 
@@ -548,6 +557,8 @@ class JsonLatestImageView(JsonView):
             data['latest_image']['width'] = latest_image_data['width']
             data['latest_image']['height'] = latest_image_data['height']
             data['latest_image']['message'] = ''
+            if 'label_bounds' in latest_image_data:
+                data['latest_image']['label_bounds'] = latest_image_data['label_bounds']
 
 
         return data
@@ -620,6 +631,9 @@ class JsonLatestImageView(JsonView):
             'width' : latest_image.width,
             'height' : latest_image.height,
         }
+        bounds = (latest_image.data or {}).get('chart_label_bounds')
+        if bounds:
+            image_data['label_bounds'] = bounds
 
         if getattr(self, 'include_frame_id', False):
             image_data['id'] = latest_image.id
@@ -652,6 +666,10 @@ class IndexImgView(TemplateView):
         refreshInterval_ms = math.ceil(self.indi_allsky_config.get('CCD_EXPOSURE_MAX', 15.0)) * 1000
         context['refreshInterval'] = refreshInterval_ms + 1000  # additional time for exposures to download
         context['dataRefreshInterval'] = min(context['refreshInterval'], 15000)
+
+        context['chart_overlays'] = chart_overlay_context(
+            self.indi_allsky_config, self.camera.data, is_local=self.camera.local,
+            browser_overlays=self.latest_image_view == 'indi_allsky.js_latest_image_view')
 
         return context
 
@@ -1444,6 +1462,12 @@ def _dark_capture_options(
     }
 
 
+def _dark_request_data():
+    """Return the posted JSON object, or an empty one that the checks then refuse."""
+    request_data = request.get_json(silent=True)
+    return request_data if isinstance(request_data, dict) else {}
+
+
 def _dark_requested_analysis(view, request_data):
     """Check the settings of a plan or start request and compare them with the library."""
     temperature_preferences = camera_temperature_preferences(view.camera)
@@ -2081,7 +2105,7 @@ class AjaxDarkAutomationPlanView(BaseView):
     decorators = [login_required]
 
     def dispatch_request(self):
-        request_data = request.get_json(silent=True) or {}
+        request_data = _dark_request_data()
         try:
             camera_id = int(request_data.get('camera_id'))
             frame_count = int(request_data.get('frame_count', 10))
@@ -2142,7 +2166,7 @@ class AjaxDarkAutomationStartView(BaseView):
         if not _can_save_standard_configuration():
             return jsonify({'error': 'Administrator access is required to start dark capture.'}), 403
 
-        request_data = request.get_json(silent=True) or {}
+        request_data = _dark_request_data()
         if request_data.get('camera_covered') is not True:
             return jsonify({'error': 'Confirm that the camera is fully covered before starting.'}), 400
 
@@ -2371,7 +2395,7 @@ class AjaxDarkLibraryFlushView(BaseView):
         if not _can_save_standard_configuration():
             return jsonify({'error': 'Administrator access is required to delete a dark library.'}), 403
 
-        request_data = request.get_json(silent=True) or {}
+        request_data = _dark_request_data()
         try:
             batches = _dark_resolve_request_batches(
                 request_data,
@@ -2498,7 +2522,7 @@ class AjaxDarkLibraryEligibilityView(BaseView):
                 'error': 'Administrator access is required to activate or deactivate dark master sets.',
             }), 403
 
-        request_data = request.get_json(silent=True) or {}
+        request_data = _dark_request_data()
         active = request_data.get('active')
         if not isinstance(active, bool):
             return jsonify({'error': 'Choose whether to activate or deactivate the selected master sets.'}), 400
@@ -3400,44 +3424,62 @@ class ChartView(TemplateView):
         context['form_history'] = IndiAllskyChartHistoryForm()
 
 
-        if self.camera.data:
-            camera_data = dict(self.camera.data)
-        else:
-            camera_data = dict()
+        context['chart_settings'], context['chart_definitions'] = chart_page_context(
+            self.indi_allsky_config, self.camera.data, is_local=self.camera.local)
 
-
-        custom_chart_1_key = camera_data.get('custom_chart_1_key', 'sensor_user_10')
-        custom_chart_2_key = camera_data.get('custom_chart_2_key', 'sensor_user_11')
-        custom_chart_3_key = camera_data.get('custom_chart_3_key', 'sensor_user_12')
-        custom_chart_4_key = camera_data.get('custom_chart_4_key', 'sensor_user_13')
-        custom_chart_5_key = camera_data.get('custom_chart_5_key', 'sensor_user_14')
-        custom_chart_6_key = camera_data.get('custom_chart_6_key', 'sensor_user_15')
-        custom_chart_7_key = camera_data.get('custom_chart_7_key', 'sensor_user_16')
-        custom_chart_8_key = camera_data.get('custom_chart_8_key', 'sensor_user_17')
-        custom_chart_9_key = camera_data.get('custom_chart_9_key', 'sensor_user_18')
-
-
-        context['label_custom_chart_1'] = camera_data.get(custom_chart_1_key, 'Unset')
-        context['min_custom_chart_1'] = camera_data.get('custom_chart_1_min', 0.0)
-        context['label_custom_chart_2'] = camera_data.get(custom_chart_2_key, 'Unset')
-        context['min_custom_chart_2'] = camera_data.get('custom_chart_2_min', 0.0)
-        context['label_custom_chart_3'] = camera_data.get(custom_chart_3_key, 'Unset')
-        context['min_custom_chart_3'] = camera_data.get('custom_chart_3_min', 0.0)
-        context['label_custom_chart_4'] = camera_data.get(custom_chart_4_key, 'Unset')
-        context['min_custom_chart_4'] = camera_data.get('custom_chart_4_min', 0.0)
-        context['label_custom_chart_5'] = camera_data.get(custom_chart_5_key, 'Unset')
-        context['min_custom_chart_5'] = camera_data.get('custom_chart_5_min', 0.0)
-        context['label_custom_chart_6'] = camera_data.get(custom_chart_6_key, 'Unset')
-        context['min_custom_chart_6'] = camera_data.get('custom_chart_6_min', 0.0)
-        context['label_custom_chart_7'] = camera_data.get(custom_chart_7_key, 'Unset')
-        context['min_custom_chart_7'] = camera_data.get('custom_chart_7_min', 0.0)
-        context['label_custom_chart_8'] = camera_data.get(custom_chart_8_key, 'Unset')
-        context['min_custom_chart_8'] = camera_data.get('custom_chart_8_min', 0.0)
-        context['label_custom_chart_9'] = camera_data.get(custom_chart_9_key, 'Unset')
-        context['min_custom_chart_9'] = camera_data.get('custom_chart_9_min', 0.0)
-
+        context['can_manage_charts'] = app.config['LOGIN_DISABLED'] or (current_user.is_authenticated and current_user.is_admin)
+        if context['can_manage_charts']:
+            editor = chart_editor_context(
+                self.indi_allsky_config, self.camera.data,
+                dict(IndiAllskyConfigForm.CUSTOM_CHART_choices, **IndiAllskyConfigForm.SENSOR_SLOT_choices))
+            context['form_config'] = IndiAllskyChartConfigForm(data={
+                'CHARTS__CONFIG': json.dumps(editor.pop('chart_editor_settings'))})
+            context.update(editor)
 
         return context
+
+
+class AjaxChartConfigView(BaseView):
+    methods = ['POST']
+    decorators = [login_required]
+
+    def dispatch_request(self):
+        if not app.config['LOGIN_DISABLED'] and not current_user.is_admin:
+            return jsonify({'form_global': ['You do not have permission to make configuration changes']}), 403
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({'form_global': ['Invalid chart configuration']}), 400
+        reload_on_save = payload.get('RELOAD_ON_SAVE', False)
+        if not isinstance(reload_on_save, bool):
+            return jsonify({'RELOAD_ON_SAVE': ['Reload on Save must be a boolean']}), 400
+        form_config = IndiAllskyChartConfigForm(data=payload)
+        if not form_config.validate():
+            return jsonify(form_config.errors), 400
+        if not self.indi_allsky_config:
+            return jsonify({'form_global': ['Configuration is unavailable']}), 400
+
+        settings = validate_chart_configuration(json.loads(form_config.CHARTS__CONFIG.data))
+        previous = self.indi_allsky_config.get('CHARTS', {})
+        self.indi_allsky_config['CHARTS'] = settings
+        username = 'system' if app.config['LOGIN_DISABLED'] else current_user.username
+        try:
+            self._indi_allsky_config_obj.save(username, 'Updated chart settings')
+        except ConfigSaveException as error:
+            self.indi_allsky_config['CHARTS'] = previous
+            return jsonify({'form_global': [str(error)]}), 400
+        if reload_on_save:
+            self._miscDb.setState('STATUS', constants.STATUS_RELOADING)
+            task_reload = IndiAllSkyDbTaskQueueTable(
+                queue=TaskQueueQueue.MAIN,
+                state=TaskQueueState.MANUAL,
+                priority=100,
+                data={'action': 'reload'},
+            )
+            db.session.add(task_reload)
+            db.session.commit()
+            return jsonify({'success-message': 'Saved new config. Reloading indi-allsky service.'})
+        return jsonify({'success-message': 'Saved new config.'})
 
 
 class JsonChartView(JsonView):
@@ -3465,11 +3507,13 @@ class JsonChartView(JsonView):
 
         data = {
             'chart_data' : self.getChartData(camera_id, ts_dt, history_seconds),
+            'chart_definitions': chart_definitions(self.indi_allsky_config, self.camera.data, is_local=self.camera.local),
+            'chart_settings': chart_configuration(self.indi_allsky_config, self.camera.data, is_local=self.camera.local),
             'message' : '',
         }
 
 
-        if len(data['chart_data']['jsqm']) == 0:
+        if not any(points for key, points in data['chart_data'].items() if key != 'histogram') and not any(data['chart_data']['histogram'].values()):
             data['message'] = 'No chart data in history range'
 
 
@@ -3477,21 +3521,44 @@ class JsonChartView(JsonView):
 
 
     def getChartData(self, camera_id, ts_dt, history_seconds):
-        import numpy
-
+        from types import SimpleNamespace
         ts_minus_seconds = ts_dt - timedelta(seconds=history_seconds)
+        definitions = chart_definitions(self.indi_allsky_config, self.camera.data, is_local=self.camera.local)
+        selected = request.args.get('series')
+        selected_ids = set(selected.split(',')) if selected is not None else None
+        selected_definitions = [
+            definition for definition in definitions
+            if selected_ids is None or definition['id'] in selected_ids
+        ]
+        builtin_sources = {definition['source'] for definition in BUILTIN_CHARTS}
+        data_sources = tuple(dict.fromkeys(
+            definition['source'] for definition in selected_definitions
+            if definition['source'] not in builtin_sources
+        ))
+        data_columns = [
+            (source, 'chart_data_{0}'.format(index),
+             IndiAllSkyDbImageTable.data[source].as_float().label('chart_data_{0}'.format(index)))
+            for index, source in enumerate(data_sources)
+        ]
 
+        # Defer the JSON blob itself and select only the numeric values needed by
+        # the requested custom series. A 24-hour browser history can span thousands
+        # of frames, so loading and decoding every unrelated metadata key is wasteful.
+        # Select only the scalar values used by the chart renderer. Returning ORM
+        # image objects here allocates and populates every mapped column for every
+        # historical frame, even though the chart path needs only this projection.
         chart_query = IndiAllSkyDbImageTable.query\
-            .add_columns(
+            .with_entities(
                 IndiAllSkyDbImageTable.createDate,
                 IndiAllSkyDbImageTable.sqm.label('jsqm'),
-                func.avg(IndiAllSkyDbImageTable.stars).over(order_by=IndiAllSkyDbImageTable.createDate, rows=(-5, 0)).label('stars_rolling'),
+                func.avg(IndiAllSkyDbImageTable.stars).over(
+                    order_by=IndiAllSkyDbImageTable.createDate, rows=(-5, 0),
+                ).label('stars_rolling'),
                 IndiAllSkyDbImageTable.temp,
                 IndiAllSkyDbImageTable.gain,
                 IndiAllSkyDbImageTable.exposure,
                 IndiAllSkyDbImageTable.detections,
-                #(IndiAllSkyDbImageTable.sqm - func.lag(IndiAllSkyDbImageTable.sqm).over(order_by=IndiAllSkyDbImageTable.createDate)).label('jsqm_diff'),
-                IndiAllSkyDbImageTable.data,
+                *(column for _, _, column in data_columns),
             )\
             .join(IndiAllSkyDbCameraTable)\
             .filter(
@@ -3503,228 +3570,30 @@ class JsonChartView(JsonView):
             )\
             .order_by(IndiAllSkyDbImageTable.createDate.asc())
 
+        readings = []
+        for row in chart_query:
+            readings.append(SimpleNamespace(
+                createDate=row.createDate,
+                jsqm=row.jsqm,
+                stars_rolling=row.stars_rolling,
+                temp=row.temp,
+                gain=row.gain,
+                exposure=row.exposure,
+                detections=row.detections,
+                data={source: getattr(row, label) for source, label, _ in data_columns},
+            ))
 
-        #app.logger.info('Chart SQL: %s', str(chart_query))
+        chart_data = build_chart_data(
+            readings, definitions, self.indi_allsky_config.get('TEMP_DISPLAY'), selected_ids,
+            include_timestamp=request.args.get('image_chart') == '1',
+        )
+        if selected is None:
+            chart_data['jsqm_d'] = []
+        chart_data['histogram'] = {'red': [], 'green': [], 'blue': [], 'gray': []}
+        if request.args.get('histogram', '1') != '1':
+            return chart_data
 
-        chart_data = {
-            'jsqm'   : [],
-            'jsqm_d' : [],
-            'stars' : [],
-            'temp'  : [],
-            'gain'  : [],
-            'exp'   : [],
-            'detection' : [],
-            'custom_1'  : [],
-            'custom_2'  : [],
-            'custom_3'  : [],
-            'custom_4'  : [],
-            'custom_5'  : [],
-            'custom_6'  : [],
-            'custom_7'  : [],
-            'custom_8'  : [],
-            'custom_9'  : [],
-            'histogram' : {
-                'red'   : [],
-                'green' : [],
-                'blue'  : [],
-                'gray'  : [],
-            },
-        }
-
-
-        if self.camera.data:
-            camera_data = dict(self.camera.data)
-        else:
-            camera_data = dict()
-
-
-        custom_chart_1_key = camera_data.get('custom_chart_1_key', 'sensor_user_10')
-        custom_chart_2_key = camera_data.get('custom_chart_2_key', 'sensor_user_11')
-        custom_chart_3_key = camera_data.get('custom_chart_3_key', 'sensor_user_12')
-        custom_chart_4_key = camera_data.get('custom_chart_4_key', 'sensor_user_13')
-        custom_chart_5_key = camera_data.get('custom_chart_5_key', 'sensor_user_14')
-        custom_chart_6_key = camera_data.get('custom_chart_6_key', 'sensor_user_15')
-        custom_chart_7_key = camera_data.get('custom_chart_7_key', 'sensor_user_16')
-        custom_chart_8_key = camera_data.get('custom_chart_8_key', 'sensor_user_17')
-        custom_chart_9_key = camera_data.get('custom_chart_9_key', 'sensor_user_18')
-
-
-        for i in chart_query:
-            x = i.createDate.strftime('%H:%M:%S')
-
-            jsqm_data = {
-                'x' : x,
-                'y' : i.jsqm,
-            }
-            chart_data['jsqm'].append(jsqm_data)
-
-            star_data = {
-                'x' : x,
-                'y' : int(i.stars_rolling),
-            }
-            chart_data['stars'].append(star_data)
-
-
-            if self.indi_allsky_config.get('TEMP_DISPLAY') == 'f':
-                sensortemp = ((i.temp * 9.0) / 5.0) + 32
-            elif self.indi_allsky_config.get('TEMP_DISPLAY') == 'k':
-                sensortemp = i.temp + 273.15
-            else:
-                sensortemp = i.temp
-
-            temp_data = {
-                'x' : x,
-                'y' : sensortemp,
-            }
-            chart_data['temp'].append(temp_data)
-
-            exp_data = {
-                'x' : x,
-                'y' : i.exposure,
-            }
-            chart_data['exp'].append(exp_data)
-
-            gain_data = {
-                'x' : x,
-                'y' : i.gain,
-            }
-            chart_data['gain'].append(gain_data)
-
-            #jsqm_d_data = {
-            #    'x' : x,
-            #    'y' : i.jsqm_diff,
-            #}
-            #chart_data['jsqm_d'].append(jsqm_d_data)
-
-
-            if i.detections > 0:
-                detection = 1
-            else:
-                detection = 0
-
-            detection_data = {
-                'x' : x,
-                'y' : detection,
-            }
-            chart_data['detection'].append(detection_data)
-
-
-            # custom chart 1
-            try:
-                custom_1_y = i.data[custom_chart_1_key]
-            except KeyError:
-                custom_1_y = 0
-
-            custom_1_data = {
-                'x' : x,
-                'y' : custom_1_y,
-            }
-            chart_data['custom_1'].append(custom_1_data)
-
-
-            # custom chart 2
-            try:
-                custom_2_y = i.data[custom_chart_2_key]
-            except KeyError:
-                custom_2_y = 0
-
-            custom_2_data = {
-                'x' : x,
-                'y' : custom_2_y,
-            }
-            chart_data['custom_2'].append(custom_2_data)
-
-
-            # custom chart 3
-            try:
-                custom_3_y = i.data[custom_chart_3_key]
-            except KeyError:
-                custom_3_y = 0
-
-            custom_3_data = {
-                'x' : x,
-                'y' : custom_3_y,
-            }
-            chart_data['custom_3'].append(custom_3_data)
-
-
-            # custom chart 4
-            try:
-                custom_4_y = i.data[custom_chart_4_key]
-            except KeyError:
-                custom_4_y = 0
-
-            custom_4_data = {
-                'x' : x,
-                'y' : custom_4_y,
-            }
-            chart_data['custom_4'].append(custom_4_data)
-
-
-            # custom chart 5
-            try:
-                custom_5_y = i.data[custom_chart_5_key]
-            except KeyError:
-                custom_5_y = 0
-
-            custom_5_data = {
-                'x' : x,
-                'y' : custom_5_y,
-            }
-            chart_data['custom_5'].append(custom_5_data)
-
-
-            # custom chart 6
-            try:
-                custom_6_y = i.data[custom_chart_6_key]
-            except KeyError:
-                custom_6_y = 0
-
-            custom_6_data = {
-                'x' : x,
-                'y' : custom_6_y,
-            }
-            chart_data['custom_6'].append(custom_6_data)
-
-
-            # custom chart 7
-            try:
-                custom_7_y = i.data[custom_chart_7_key]
-            except KeyError:
-                custom_7_y = 0
-
-            custom_7_data = {
-                'x' : x,
-                'y' : custom_7_y,
-            }
-            chart_data['custom_7'].append(custom_7_data)
-
-
-            # custom chart 8
-            try:
-                custom_8_y = i.data[custom_chart_8_key]
-            except KeyError:
-                custom_8_y = 0
-
-            custom_8_data = {
-                'x' : x,
-                'y' : custom_8_y,
-            }
-            chart_data['custom_8'].append(custom_8_data)
-
-
-            # custom chart 9
-            try:
-                custom_9_y = i.data[custom_chart_9_key]
-            except KeyError:
-                custom_9_y = 0
-
-            custom_9_data = {
-                'x' : x,
-                'y' : custom_9_y,
-            }
-            chart_data['custom_9'].append(custom_9_data)
-
+        import numpy
 
         # build last image histogram
         now_minus_seconds = ts_dt - timedelta(seconds=history_seconds)
@@ -4364,6 +4233,7 @@ class ConfigView(FormView):
             'LOCATION_LATITUDE'              : '{0:0.3f}'.format(self.indi_allsky_config.get('LOCATION_LATITUDE', 0.0)),
             'LOCATION_LONGITUDE'             : '{0:0.3f}'.format(self.indi_allsky_config.get('LOCATION_LONGITUDE', 0.0)),
             'LOCATION_ELEVATION'             : self.indi_allsky_config.get('LOCATION_ELEVATION', 0),
+            'SMOKE_ENABLE'                   : self.indi_allsky_config.get('SMOKE_ENABLE', True),
             'TIMELAPSE_ENABLE'               : self.indi_allsky_config.get('TIMELAPSE_ENABLE', True),
             'TIMELAPSE_SKIP_FRAMES'          : self.indi_allsky_config.get('TIMELAPSE_SKIP_FRAMES', 4),
             'TIMELAPSE__PRE_PROCESSOR'       : self.indi_allsky_config.get('TIMELAPSE', {}).get('PRE_PROCESSOR', 'standard'),
@@ -4849,48 +4719,6 @@ class ConfigView(FormView):
             'DEVICE__MQTT_QOS'               : self.indi_allsky_config.get('DEVICE', {}).get('MQTT_QOS', 0),
             'DEVICE__MQTT_TLS'               : self.indi_allsky_config.get('DEVICE', {}).get('MQTT_TLS', True),
             'DEVICE__MQTT_CERT_BYPASS'       : self.indi_allsky_config.get('DEVICE', {}).get('MQTT_CERT_BYPASS', True),
-            'TEMP_SENSOR__A_CLASSNAME'       : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_CLASSNAME', ''),
-            'TEMP_SENSOR__A_LABEL'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_LABEL', 'Sensor A'),
-            'TEMP_SENSOR__A_PIN_1'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_PIN_1', 'D5'),
-            'TEMP_SENSOR__A_PIN_2'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_PIN_2', ''),
-            'TEMP_SENSOR__A_I2C_ADDRESS'     : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_I2C_ADDRESS', '0x77'),
-            'TEMP_SENSOR__A_USER_VAR_SLOT'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_USER_VAR_SLOT', 'sensor_user_10'),
-            'TEMP_SENSOR__A_TITLE_TEMPLATE'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('A_TITLE_TEMPLATE', '{name:s} - {label:s} - {probe:s}'),
-            'TEMP_SENSOR__B_CLASSNAME'       : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_CLASSNAME', ''),
-            'TEMP_SENSOR__B_LABEL'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_LABEL', 'Sensor B'),
-            'TEMP_SENSOR__B_PIN_1'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_PIN_1', 'D6'),
-            'TEMP_SENSOR__B_PIN_2'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_PIN_2', ''),
-            'TEMP_SENSOR__B_I2C_ADDRESS'     : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_I2C_ADDRESS', '0x76'),
-            'TEMP_SENSOR__B_USER_VAR_SLOT'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_USER_VAR_SLOT', 'sensor_user_20'),
-            'TEMP_SENSOR__B_TITLE_TEMPLATE'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('B_TITLE_TEMPLATE', '{name:s} - {label:s} - {probe:s}'),
-            'TEMP_SENSOR__C_CLASSNAME'       : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_CLASSNAME', ''),
-            'TEMP_SENSOR__C_LABEL'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_LABEL', 'Sensor C'),
-            'TEMP_SENSOR__C_PIN_1'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_PIN_1', 'D16'),
-            'TEMP_SENSOR__C_PIN_2'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_PIN_2', ''),
-            'TEMP_SENSOR__C_I2C_ADDRESS'     : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_I2C_ADDRESS', '0x40'),
-            'TEMP_SENSOR__C_USER_VAR_SLOT'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_USER_VAR_SLOT', 'sensor_user_30'),
-            'TEMP_SENSOR__C_TITLE_TEMPLATE'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('C_TITLE_TEMPLATE', '{name:s} - {label:s} - {probe:s}'),
-            'TEMP_SENSOR__D_CLASSNAME'       : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_CLASSNAME', ''),
-            'TEMP_SENSOR__D_LABEL'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_LABEL', 'Sensor D'),
-            'TEMP_SENSOR__D_PIN_1'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_PIN_1', 'D26'),
-            'TEMP_SENSOR__D_PIN_2'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_PIN_2', ''),
-            'TEMP_SENSOR__D_I2C_ADDRESS'     : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_I2C_ADDRESS', '0x50'),
-            'TEMP_SENSOR__D_USER_VAR_SLOT'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_USER_VAR_SLOT', 'sensor_user_40'),
-            'TEMP_SENSOR__D_TITLE_TEMPLATE'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('D_TITLE_TEMPLATE', '{name:s} - {label:s} - {probe:s}'),
-            'TEMP_SENSOR__E_CLASSNAME'       : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_CLASSNAME', ''),
-            'TEMP_SENSOR__E_LABEL'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_LABEL', 'Sensor E'),
-            'TEMP_SENSOR__E_PIN_1'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_PIN_1', 'D25'),
-            'TEMP_SENSOR__E_PIN_2'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_PIN_2', ''),
-            'TEMP_SENSOR__E_I2C_ADDRESS'     : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_I2C_ADDRESS', '0x51'),
-            'TEMP_SENSOR__E_USER_VAR_SLOT'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_USER_VAR_SLOT', 'sensor_user_50'),
-            'TEMP_SENSOR__E_TITLE_TEMPLATE'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('E_TITLE_TEMPLATE', '{name:s} - {label:s} - {probe:s}'),
-            'TEMP_SENSOR__F_CLASSNAME'       : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_CLASSNAME', ''),
-            'TEMP_SENSOR__F_LABEL'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_LABEL', 'Sensor F'),
-            'TEMP_SENSOR__F_PIN_1'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_PIN_1', 'D27'),
-            'TEMP_SENSOR__F_PIN_2'           : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_PIN_2', ''),
-            'TEMP_SENSOR__F_I2C_ADDRESS'     : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_I2C_ADDRESS', '0x52'),
-            'TEMP_SENSOR__F_USER_VAR_SLOT'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_USER_VAR_SLOT', 'sensor_user_55'),
-            'TEMP_SENSOR__F_TITLE_TEMPLATE'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('F_TITLE_TEMPLATE', '{name:s} - {label:s} - {probe:s}'),
             'TEMP_SENSOR__FC37_ACTIVE_LOW'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('FC37_ACTIVE_LOW', True),
             'TEMP_SENSOR__OPENWEATHERMAP_APIKEY' : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('OPENWEATHERMAP_APIKEY', ''),
             'TEMP_SENSOR__WUNDERGROUND_APIKEY'   : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('WUNDERGROUND_APIKEY', ''),
@@ -4952,24 +4780,6 @@ class ConfigView(FormView):
             'TEMP_SENSOR__AS3935_NOISE_LEVEL'    : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('AS3935_NOISE_LEVEL', 2),
             'TEMP_SENSOR__AS3935_SPIKE_REJECTION': self.indi_allsky_config.get('TEMP_SENSOR', {}).get('AS3935_SPIKE_REJECTION', 2),
             'TEMP_SENSOR__LUX_MAGNITUDE_OFFSET'  : self.indi_allsky_config.get('TEMP_SENSOR', {}).get('LUX_MAGNITUDE_OFFSET', 26.0),
-            'CHARTS__CUSTOM_SLOT_1'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_1', 'sensor_user_10'),
-            'CHARTS__CUSTOM_SLOT_1_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_1_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_2'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_2', 'sensor_user_11'),
-            'CHARTS__CUSTOM_SLOT_2_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_2_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_3'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_3', 'sensor_user_12'),
-            'CHARTS__CUSTOM_SLOT_3_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_3_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_4'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_4', 'sensor_user_13'),
-            'CHARTS__CUSTOM_SLOT_4_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_4_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_5'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_5', 'sensor_user_14'),
-            'CHARTS__CUSTOM_SLOT_5_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_5_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_6'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_6', 'sensor_user_15'),
-            'CHARTS__CUSTOM_SLOT_6_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_6_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_7'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_7', 'sensor_user_16'),
-            'CHARTS__CUSTOM_SLOT_7_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_7_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_8'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_8', 'sensor_user_14'),
-            'CHARTS__CUSTOM_SLOT_8_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_8_MIN', 0.0),
-            'CHARTS__CUSTOM_SLOT_9'          : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_9', 'sensor_user_15'),
-            'CHARTS__CUSTOM_SLOT_9_MIN'      : self.indi_allsky_config.get('CHARTS', {}).get('CUSTOM_SLOT_9_MIN', 0.0),
             'ADSB__ENABLE'                   : self.indi_allsky_config.get('ADSB', {}).get('ENABLE', False),
             'ADSB__DUMP1090_URL'             : self.indi_allsky_config.get('ADSB', {}).get('DUMP1090_URL', 'https://localhost/skyaware/data/aircraft.json'),
             'ADSB__USERNAME'                 : self.indi_allsky_config.get('ADSB', {}).get('USERNAME', ''),
@@ -5234,6 +5044,7 @@ class ConfigView(FormView):
         context['syncapi_schedule'] = sync_schedule_settings(self.indi_allsky_config)
         context['syncapi_types'] = [(key, value[2]) for key, value in MEDIA.items()]
 
+        form_data.update(sensor_form_data(self.indi_allsky_config))
         context['form_config'] = IndiAllskyConfigForm(data=form_data)
         context['twilight_forecast'] = None
         # Forecast the saved location/settings, not unsaved form edits.
@@ -5256,7 +5067,8 @@ class AjaxConfigView(BaseView):
     decorators = [login_required]
 
     def dispatch_request(self):
-        form_data = dict(request.json)
+        form_data = sensor_form_data(self.indi_allsky_config)
+        form_data.update(request.json)
         # Older clients omit these controls; validate the values they will retain.
         for key, default in (('ENABLE', False),
                              ('DAY_ALT', form_data.get('NIGHT_SUN_ALT_DEG', self.indi_allsky_config.get('NIGHT_SUN_ALT_DEG', -6.0))),
@@ -5488,6 +5300,7 @@ class AjaxConfigView(BaseView):
         self.indi_allsky_config['LOCATION_LATITUDE']                    = float(round(float(request.json['LOCATION_LATITUDE']), 3))
         self.indi_allsky_config['LOCATION_LONGITUDE']                   = float(round(float(request.json['LOCATION_LONGITUDE']), 3))
         self.indi_allsky_config['LOCATION_ELEVATION']                   = int(request.json['LOCATION_ELEVATION'])
+        self.indi_allsky_config['SMOKE_ENABLE']                         = bool(request.json.get('SMOKE_ENABLE', False))
         self.indi_allsky_config['TIMELAPSE_ENABLE']                     = bool(request.json['TIMELAPSE_ENABLE'])
         self.indi_allsky_config['TIMELAPSE_SKIP_FRAMES']                = int(request.json['TIMELAPSE_SKIP_FRAMES'])
         self.indi_allsky_config['TIMELAPSE']['PRE_PROCESSOR']           = str(request.json['TIMELAPSE__PRE_PROCESSOR'])
@@ -5998,48 +5811,11 @@ class AjaxConfigView(BaseView):
         self.indi_allsky_config['DEVICE']['MQTT_QOS']                   = int(request.json['DEVICE__MQTT_QOS'])
         self.indi_allsky_config['DEVICE']['MQTT_TLS']                   = bool(request.json['DEVICE__MQTT_TLS'])
         self.indi_allsky_config['DEVICE']['MQTT_CERT_BYPASS']           = bool(request.json['DEVICE__MQTT_CERT_BYPASS'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_CLASSNAME']           = str(request.json['TEMP_SENSOR__A_CLASSNAME'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_LABEL']               = str(request.json['TEMP_SENSOR__A_LABEL'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_PIN_1']               = str(request.json['TEMP_SENSOR__A_PIN_1'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_PIN_2']               = str(request.json['TEMP_SENSOR__A_PIN_2'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_USER_VAR_SLOT']       = str(request.json['TEMP_SENSOR__A_USER_VAR_SLOT'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_I2C_ADDRESS']         = str(request.json['TEMP_SENSOR__A_I2C_ADDRESS'])
-        self.indi_allsky_config['TEMP_SENSOR']['A_TITLE_TEMPLATE']      = str(request.json['TEMP_SENSOR__A_TITLE_TEMPLATE'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_CLASSNAME']           = str(request.json['TEMP_SENSOR__B_CLASSNAME'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_LABEL']               = str(request.json['TEMP_SENSOR__B_LABEL'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_PIN_1']               = str(request.json['TEMP_SENSOR__B_PIN_1'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_PIN_2']               = str(request.json['TEMP_SENSOR__B_PIN_2'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_USER_VAR_SLOT']       = str(request.json['TEMP_SENSOR__B_USER_VAR_SLOT'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_I2C_ADDRESS']         = str(request.json['TEMP_SENSOR__B_I2C_ADDRESS'])
-        self.indi_allsky_config['TEMP_SENSOR']['B_TITLE_TEMPLATE']      = str(request.json['TEMP_SENSOR__B_TITLE_TEMPLATE'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_CLASSNAME']           = str(request.json['TEMP_SENSOR__C_CLASSNAME'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_LABEL']               = str(request.json['TEMP_SENSOR__C_LABEL'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_PIN_1']               = str(request.json['TEMP_SENSOR__C_PIN_1'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_PIN_2']               = str(request.json['TEMP_SENSOR__C_PIN_2'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_USER_VAR_SLOT']       = str(request.json['TEMP_SENSOR__C_USER_VAR_SLOT'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_I2C_ADDRESS']         = str(request.json['TEMP_SENSOR__C_I2C_ADDRESS'])
-        self.indi_allsky_config['TEMP_SENSOR']['C_TITLE_TEMPLATE']      = str(request.json['TEMP_SENSOR__C_TITLE_TEMPLATE'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_CLASSNAME']           = str(request.json['TEMP_SENSOR__D_CLASSNAME'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_LABEL']               = str(request.json['TEMP_SENSOR__D_LABEL'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_PIN_1']               = str(request.json['TEMP_SENSOR__D_PIN_1'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_PIN_2']               = str(request.json['TEMP_SENSOR__D_PIN_2'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_USER_VAR_SLOT']       = str(request.json['TEMP_SENSOR__D_USER_VAR_SLOT'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_I2C_ADDRESS']         = str(request.json['TEMP_SENSOR__D_I2C_ADDRESS'])
-        self.indi_allsky_config['TEMP_SENSOR']['D_TITLE_TEMPLATE']      = str(request.json['TEMP_SENSOR__D_TITLE_TEMPLATE'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_CLASSNAME']           = str(request.json['TEMP_SENSOR__E_CLASSNAME'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_LABEL']               = str(request.json['TEMP_SENSOR__E_LABEL'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_PIN_1']               = str(request.json['TEMP_SENSOR__E_PIN_1'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_PIN_2']               = str(request.json['TEMP_SENSOR__E_PIN_2'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_USER_VAR_SLOT']       = str(request.json['TEMP_SENSOR__E_USER_VAR_SLOT'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_I2C_ADDRESS']         = str(request.json['TEMP_SENSOR__E_I2C_ADDRESS'])
-        self.indi_allsky_config['TEMP_SENSOR']['E_TITLE_TEMPLATE']      = str(request.json['TEMP_SENSOR__E_TITLE_TEMPLATE'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_CLASSNAME']           = str(request.json['TEMP_SENSOR__F_CLASSNAME'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_LABEL']               = str(request.json['TEMP_SENSOR__F_LABEL'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_PIN_1']               = str(request.json['TEMP_SENSOR__F_PIN_1'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_PIN_2']               = str(request.json['TEMP_SENSOR__F_PIN_2'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_USER_VAR_SLOT']       = str(request.json['TEMP_SENSOR__F_USER_VAR_SLOT'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_I2C_ADDRESS']         = str(request.json['TEMP_SENSOR__F_I2C_ADDRESS'])
-        self.indi_allsky_config['TEMP_SENSOR']['F_TITLE_TEMPLATE']      = str(request.json['TEMP_SENSOR__F_TITLE_TEMPLATE'])
+        for letter in SENSOR_LETTERS:
+            for field in SENSOR_FIELDS:
+                key = letter + '_' + field
+                if 'TEMP_SENSOR__' + key in request.json:
+                    self.indi_allsky_config['TEMP_SENSOR'][key] = str(getattr(form_config, 'TEMP_SENSOR__' + key).data)
         self.indi_allsky_config['TEMP_SENSOR']['FC37_ACTIVE_LOW']       = bool(request.json['TEMP_SENSOR__FC37_ACTIVE_LOW'])
         self.indi_allsky_config['TEMP_SENSOR']['OPENWEATHERMAP_APIKEY'] = str(request.json['TEMP_SENSOR__OPENWEATHERMAP_APIKEY'])
         self.indi_allsky_config['TEMP_SENSOR']['WUNDERGROUND_APIKEY']   = str(request.json['TEMP_SENSOR__WUNDERGROUND_APIKEY'])
@@ -6101,24 +5877,6 @@ class AjaxConfigView(BaseView):
         self.indi_allsky_config['TEMP_SENSOR']['AS3935_NOISE_LEVEL']    = int(request.json['TEMP_SENSOR__AS3935_NOISE_LEVEL'])
         self.indi_allsky_config['TEMP_SENSOR']['AS3935_SPIKE_REJECTION'] = int(request.json['TEMP_SENSOR__AS3935_SPIKE_REJECTION'])
         self.indi_allsky_config['TEMP_SENSOR']['LUX_MAGNITUDE_OFFSET']  = float(request.json['TEMP_SENSOR__LUX_MAGNITUDE_OFFSET'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_1']              = str(request.json['CHARTS__CUSTOM_SLOT_1'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_1_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_1_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_2']              = str(request.json['CHARTS__CUSTOM_SLOT_2'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_2_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_2_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_3']              = str(request.json['CHARTS__CUSTOM_SLOT_3'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_3_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_3_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_4']              = str(request.json['CHARTS__CUSTOM_SLOT_4'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_4_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_4_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_5']              = str(request.json['CHARTS__CUSTOM_SLOT_5'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_5_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_5_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_6']              = str(request.json['CHARTS__CUSTOM_SLOT_6'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_6_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_6_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_7']              = str(request.json['CHARTS__CUSTOM_SLOT_7'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_7_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_7_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_8']              = str(request.json['CHARTS__CUSTOM_SLOT_8'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_8_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_8_MIN'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_9']              = str(request.json['CHARTS__CUSTOM_SLOT_9'])
-        self.indi_allsky_config['CHARTS']['CUSTOM_SLOT_9_MIN']          = float(request.json['CHARTS__CUSTOM_SLOT_9_MIN'])
         self.indi_allsky_config['ADSB']['ENABLE']                       = bool(request.json['ADSB__ENABLE'])
         self.indi_allsky_config['ADSB']['DUMP1090_URL']                 = str(request.json['ADSB__DUMP1090_URL'])
         self.indi_allsky_config['ADSB']['USERNAME']                     = str(request.json['ADSB__USERNAME'])
@@ -7297,6 +7055,7 @@ class VideoViewerView(FormView):
             camera_id=self.camera.id,
             s3_prefix=self.s3_prefix,
             local=local,
+            smoke_enable=self.indi_allsky_config.get('SMOKE_ENABLE', True),
         )
 
         return context
@@ -7333,6 +7092,7 @@ class AjaxVideoViewerView(BaseView):
             camera_id=camera_id,
             s3_prefix=self.s3_prefix,
             local=local,
+            smoke_enable=self.indi_allsky_config.get('SMOKE_ENABLE', True),
         )
 
 
@@ -7397,6 +7157,7 @@ class MiniVideoViewerView(FormView):
             camera_id=self.camera.id,
             s3_prefix=self.s3_prefix,
             local=local,
+            smoke_enable=self.indi_allsky_config.get('SMOKE_ENABLE', True),
         )
 
         return context
@@ -7430,6 +7191,7 @@ class AjaxMiniVideoViewerView(BaseView):
             camera_id=camera_id,
             s3_prefix=self.s3_prefix,
             local=local,
+            smoke_enable=self.indi_allsky_config.get('SMOKE_ENABLE', True),
         )
 
 
@@ -12582,6 +12344,13 @@ class AjaxUserInfoView(BaseView):
             current_user.password = hashed_password
             current_user.passwordDate = datetime.now()
 
+            # Increment session version to invalidate all other active sessions
+            user_data = dict(current_user.data) if current_user.data else {}
+            new_version = user_data.get('session_version', 0) + 1
+            user_data['session_version'] = new_version
+            current_user.data = user_data
+            session['local_session_version'] = new_version
+
 
         db.session.commit()
 
@@ -16677,7 +16446,8 @@ bp_allsky.add_url_rule('/js/loopraw', view_func=JsonRawImageLoopView.as_view('js
 
 bp_allsky.add_url_rule('/sqm', view_func=SqmView.as_view('sqm_view', template_name='sqm.html'))
 
-bp_allsky.add_url_rule('/charts', view_func=ChartView.as_view('chart_view', template_name='chart.html'))
+bp_allsky.add_url_rule('/charts', view_func=ChartView.as_view('chart_view', template_name='charts.html'))
+bp_allsky.add_url_rule('/ajax/charts', view_func=AjaxChartConfigView.as_view('ajax_chart_config_view'))
 bp_allsky.add_url_rule('/js/charts', view_func=JsonChartView.as_view('js_chart_view'))
 
 bp_allsky.add_url_rule('/imageviewer', view_func=ImageViewerView.as_view('imageviewer_view', template_name='imageviewer.html'))

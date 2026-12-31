@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import hashlib
 import heapq
+from itertools import count
 import logging
 import math
 from threading import Event, Thread
@@ -155,6 +156,22 @@ def interrupt_previous_run():
         set_state(STATUS_KEY, result)
 
 
+def drop_invalid_numbers(value):
+    """Leave out NaN/infinity, which are not valid JSON.
+
+    A failed sensor reading is stored as NaN. SQLite keeps it, but a MariaDB
+    receiver rejects the whole row and would block every later item. Omit the
+    key instead of sending null: readers have defaults for missing values only.
+    """
+    if isinstance(value, dict):
+        return {k: drop_invalid_numbers(v) for k, v in value.items()
+                if not isinstance(v, float) or math.isfinite(v)}
+    if isinstance(value, (list, tuple)):
+        # Positions in a list carry meaning, so keep them.
+        return [None if isinstance(v, float) and not math.isfinite(v) else drop_invalid_numbers(v) for v in value]
+    return value
+
+
 def metadata_for(entry, media_type, parent=None):
     """Keep portable columns/custom data; never send sender-local identifiers."""
     excluded = {'id', 'camera_id', 'filename', 'sync_id', 'uploaded', 'local', 'data'}
@@ -171,7 +188,7 @@ def metadata_for(entry, media_type, parent=None):
             value = value.strftime('%Y%m%d')
         metadata[column.name] = deepcopy(value)
     metadata['type'] = media_type
-    metadata['data'] = deepcopy(entry.data or {})
+    metadata['data'] = drop_invalid_numbers(deepcopy(entry.data or {}))
     if media_type == constants.CAMERA:
         return metadata
     metadata['camera_uuid'] = entry.camera.uuid
@@ -199,6 +216,8 @@ class SyncApiSyncWorker(Thread):
     """One finite archive pass with a separate Flask/database session."""
     page_size = 100
     retry_delays = (5, 15)
+    # Long enough for the receiver's one-minute request limit to reset.
+    rate_limit_delays = (5, 15, 30, 30)
 
     def __init__(self, app, task_id):
         super().__init__(name='SyncAPI-archive')
@@ -293,18 +312,19 @@ class SyncApiSyncWorker(Thread):
                 yield created, name, entry_id
 
     def transfer(self, entry, metadata):
-        from .filetransfer.exceptions import ConnectionFailure
+        from .filetransfer.exceptions import ConnectionFailure, RateLimitFailure
 
-        attempts = len(self.retry_delays) + 1
-        for attempt in range(attempts):
+        for attempt in count():
             try:
                 # Reopen the media and repeat the lookup: a failed reply can
                 # follow a successful receiver commit. Never replay a used stream.
                 return self.transfer_once(entry, metadata)
             except ConnectionFailure as exc:
-                if attempt == attempts - 1:
-                    raise ConnectionFailure('Synchronization stopped after {0:d} attempts. {1}'.format(attempts, exc)) from exc
-                delay = self.retry_delays[attempt]
+                delays = self.rate_limit_delays if isinstance(exc, RateLimitFailure) else self.retry_delays
+                attempts = len(delays) + 1
+                if attempt >= attempts - 1:
+                    raise ConnectionFailure('Synchronization stopped after {0:d} attempts. {1}'.format(attempt + 1, exc)) from exc
+                delay = delays[attempt]
                 self.progress['message'] = '{0}. Retrying in {1:d} seconds (attempt {2:d} of {3:d}).'.format(exc, delay, attempt + 2, attempts)
                 self.publish(force=True)
                 self.wait_for_retry(delay)
@@ -394,7 +414,7 @@ class SyncApiSyncWorker(Thread):
             target = entry.name if metadata['type'] == constants.CAMERA else path.name
             cause = exc.__cause__ or exc
             detail = ' '.join(str(exc).split())
-            raise ConnectionFailure('{0} failed for "{1}": {2}: {3}'.format(stage, target, type(cause).__name__, detail)) from exc
+            raise type(exc)('{0} failed for "{1}": {2}: {3}'.format(stage, target, type(cause).__name__, detail)) from exc
         finally:
             self.progress.pop('upload', None)
             client.close()

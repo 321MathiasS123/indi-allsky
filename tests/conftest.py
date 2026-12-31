@@ -329,6 +329,8 @@ def sync_env(tmp_path, monkeypatch, request):
     base_package.BaseView = BaseView
     monkeypatch.setitem(sys.modules, base_package.__name__, base_package)
     receiver = load('indi_allsky.flask.syncapi_views', 'indi_allsky/flask/syncapi_views.py')
+    # Archive runs may exceed the request limit; its own test enables it.
+    receiver_app.config.update(SYNCAPI_INBOUND_ENABLE=True, SYNCAPI_RATE_LIMIT_REQUESTS=0)
     receiver_app.register_blueprint(receiver.bp_syncapi_allsky)
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
     events = types.ModuleType('indi_allsky.events')
