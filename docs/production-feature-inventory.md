@@ -153,7 +153,7 @@ The implementation evolved to include:
 - Preservation of rendering state through worker reloads.
 - Rejection of unsuitable or repaired purple-frame data for exposure decisions.
 - An optional rendered-output guard, measuring the processed image before overlays and associating feedback with the exposure that produced it.
-- Optional daytime blue/purple fringe reduction near bright edges, before sharpening.
+- Optional daytime blue/purple fringe reduction near bright edges, before sharpening. Since 1 January 2027 it corrects each highlight in its own rectangle and the shadow lift works in row blocks; both give the same pixels as before in less time.
 
 Master protection, rendered-output protection and fringe reduction have separate switches. All three default off. Focus mode bypasses the feature; unsupported cameras cannot acquire its commanded-exposure behavior.
 
@@ -215,7 +215,7 @@ Sources: [feature guide](https://github.com/321MathiasS123/indi-allsky/blob/29ff
 
 ### Star-aware denoising and defect repair
 
-**Integrated 8 October; extended through 17 October. Still custom. Selected as an optional denoise algorithm.**
+**Integrated 8 October; extended through 17 October and on 1 January 2027. Still custom. Selected as an optional denoise algorithm.**
 
 Star-aware denoise treats luminance noise, chroma mottling and compact dark defects while protecting measured point sources, coherent trails and resolved edges. It is a separate algorithm alongside upstream’s existing denoise choices.
 
@@ -227,6 +227,8 @@ The subsequent work added:
 - Cloud-aware checks on the quality and spatial consistency of apparent sky motion.
 - Acquisition-time fading of star protection between Sun elevations of −6° and −8°.
 - Image-circle bounds, ARM-oriented processing and reductions in repeated statistics, memory and copies.
+- A non-local means step computed with OpenCV array operations on two threads, in place of scikit-image on four. It repeats scikit-image’s arithmetic, so the filter agrees to rounding; later threshold decisions can still differ in a few hundred samples per frame.
+- One measured colour for each faint protected star in place of the colour noise of its pixels. Brightness is unchanged, and bright stars and resolved edges keep their original pixels. A star too faint for a colour of its own takes the usual star colour of the frame.
 
 History contains coordinates and confidence, not old image pixels. The algorithm does not blend earlier images into the current one. Bayer cold-defect handling works on a display copy before debayering and leaves saved FITS pixels unchanged.
 
@@ -533,6 +535,7 @@ These are production integration dates, grouping repeated refinements into funct
 | 20 December | Added the dark automation launcher to the Debian package | Custom |
 | 21 December | Integrated TSL2591 twilight sensitivity, exposure mode limits, Moon-mode gain, calibration storage [#3441](https://github.com/aaronwmorris/indi-allsky/pull/3441), stale package removal [#3440](https://github.com/aaronwmorris/indi-allsky/pull/3440) and dependency updates [#3430](https://github.com/aaronwmorris/indi-allsky/pull/3430) | Shared. Smooth gain transitions, camera gain rounding and highlight control remain custom. |
 | 25 December | Integrated exposure bounds, underflow-safe calibration, the pytest suite, configured zero readings (#3449), AS3935 statistics and labels (#3447, #3450) and README links (#3451) | Shared. Production retains the twilight minimum, full-frame dark validation, mirror-aware fitting and Archive retry policy. |
+| 1 January 2027 | Star-aware denoise: noise filter rebuilt on OpenCV with two threads, and one measured colour per faint star. Fringe reduction per highlight and highlight lift in row blocks, both with unchanged pixels | Custom. Recorded without a new functional review; the snapshot above is still that of 25 December. |
 
 ## Experiments and changes that are not current production features
 
