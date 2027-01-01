@@ -23,10 +23,11 @@ STAR_PROTECTION_DAY_ALT = -6.0
 STAR_PROTECTION_NIGHT_ALT = -8.0
 NLM_DISTANCE = 5
 NLM_HALO = NLM_DISTANCE + 2
-# One thread: the filter is a long series of short OpenCV calls, and Python
-# threads taking turns between such calls can stall each other on Linux.
-NLM_TILE = 128
-NLM_WORKERS = 1
+# The filter is a long series of short OpenCV calls. Python threads taking
+# turns between such calls can stall each other on Linux: two threads on
+# 192-pixel blocks measured fastest on a Raspberry Pi 5, four were slower.
+NLM_TILE = 192
+NLM_WORKERS = 2
 NLM_CUTOFF = 5.0
 # The reference filter weights patches with Schraudolph's exponential, which
 # builds the float32 bit pattern as an integer. Keeping it preserves the result.

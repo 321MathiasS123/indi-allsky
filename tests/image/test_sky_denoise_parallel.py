@@ -145,9 +145,17 @@ def test_flat_sky_has_no_pit_correction_or_empty_selection_failure():
     assert stats['pixels'] == 0 and stats['mean_linear_luma_added'] == 0
 
 
-def test_default_filter_runs_in_the_calling_thread(monkeypatch):
+def test_default_filter_uses_two_threads(monkeypatch):
+    # Two threads measured fastest on a Raspberry Pi 5; four stalled each other.
     monkeypatch.setattr(sky_denoise.os, 'cpu_count', lambda: 4)
-    monkeypatch.setattr(sky_denoise, 'ThreadPoolExecutor',
-                        lambda *args, **kwargs: pytest.fail('The default must not start threads'))
+    pool = sky_denoise.ThreadPoolExecutor
+    started = []
+
+    def counted(*args, **kwargs):
+        started.append(kwargs['max_workers'])
+        return pool(*args, **kwargs)
+
+    monkeypatch.setattr(sky_denoise, 'ThreadPoolExecutor', counted)
     image = _scene(1053, 71)
     np.testing.assert_allclose(sky_denoise._nlm_luminance(image, 0.025), _serial(image), rtol=0, atol=ROUNDING)
+    assert started == [2]
