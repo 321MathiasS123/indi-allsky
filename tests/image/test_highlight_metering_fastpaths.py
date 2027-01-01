@@ -132,3 +132,25 @@ def test_lift_keeps_exact_pixel_rounding_without_modifying_source(dtype, bits, c
     assert output.dtype == data.dtype
     if max_boost == 0:
         assert output is data
+
+
+@pytest.mark.parametrize('block', [1, 50, 1000, 1 << 16])
+@pytest.mark.parametrize('channels', [None, 3])
+@pytest.mark.parametrize('dtype,bits', [(np.uint8, 8), (np.uint16, 12), (np.uint16, 16)])
+def test_lift_in_row_blocks_matches_the_whole_frame_reference(monkeypatch, block, channels, dtype, bits):
+    from indi_allsky import highlight
+
+    monkeypatch.setattr(highlight, '_LIFT_BLOCK', block)
+    rng = np.random.default_rng(611)
+    shape = (73, 41) + ((channels,) if channels else ())
+    data = rng.integers(0, 1 << bits, shape).astype(dtype)
+    # Multiples of 64 give many products exactly half-way between two integers.
+    data[40:] = data[40:] // 64 * 64
+    if bits == 12:
+        data[0, :5] = 65535
+    original = data.copy()
+    for adu, max_boost in ((17.25, 2), (30, 0.585), (5, 3), (0, 2)):
+        output = compensate(data, bits, adu, 80, max_boost)
+        np.testing.assert_array_equal(output, original_lift(data, bits, adu, 80, max_boost))
+        assert output.dtype == data.dtype
+    np.testing.assert_array_equal(data, original)

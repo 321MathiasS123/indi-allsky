@@ -458,6 +458,10 @@ def exposure_decision(measurement, target, deviation, settings, *, bounded=True)
     return 1.0, 'hold within control limits'
 
 
+# Samples lifted per step: 256 KiB of float32 work data.
+_LIFT_BLOCK = 1 << 16
+
+
 def shadow_boost(adu, target, max_boost):
     """Convert the stop limit into a linear lift; never darken a bright image."""
     return min(2 ** max_boost, max(1.0, target / max(adu, 0.1)))
@@ -483,15 +487,37 @@ def compensate(data, bit_depth, adu, target, max_boost):
     curve = numpy.where(values <= knee, values * boost,
                         0.5 + boost * distance / (1 + (2 * boost - 1 / (1 - knee)) * distance))
     scale = numpy.divide(curve, values, out=numpy.ones_like(values), where=values > 0)
-    if data.ndim == 3 and data.shape[2] == 3:
-        peak = numpy.maximum(data[:, :, 0], data[:, :, 1])
-        numpy.maximum(peak, data[:, :, 2], out=peak)
-    else:
-        peak = data.max(axis=2) if data.ndim == 3 else data
-    multiplier = scale[numpy.minimum(peak, maximum)]
-    if data.ndim == 3:
-        multiplier = multiplier[:, :, None]
-    lifted = data * multiplier
-    numpy.rint(lifted, out=lifted)
-    numpy.clip(lifted, 0, maximum, out=lifted)
-    return lifted.astype(data.dtype)
+    result = numpy.empty_like(data)
+    top = numpy.iinfo(data.dtype).max if data.dtype in (numpy.uint8, numpy.uint16) else 0
+    colour = data.ndim == 3 and data.shape[2] == 3 and maximum <= top
+    work = numpy.result_type(data.dtype, numpy.float32)
+    # Whole-frame floating-point temporaries do not fit the processor caches.
+    # Lift a few rows at a time; each pixel sees the same arithmetic.
+    rows = max(1, _LIFT_BLOCK // max(1, data[0].size))
+    for start in range(0, len(data), rows):
+        block = data[start:start + rows]
+        if colour:
+            # OpenCV multiplies in float32 and rounds half to even, as numpy does.
+            block = numpy.ascontiguousarray(block)
+            peak, green, red = cv2.split(block)
+            cv2.max(peak, green, dst=peak)
+            cv2.max(peak, red, dst=peak)
+            if maximum < top:
+                numpy.minimum(peak, maximum, out=peak)
+            multiplier = scale[peak]
+            lifted = cv2.multiply(block, cv2.merge((multiplier, multiplier, multiplier)),
+                                  dtype=cv2.CV_8U if top == 255 else cv2.CV_16U)
+            if maximum < top:
+                numpy.minimum(lifted, maximum, out=lifted)
+            result[start:start + rows] = lifted
+            continue
+        peak = block.max(axis=2) if block.ndim == 3 else block
+        multiplier = scale[numpy.minimum(peak, maximum)]
+        if block.ndim == 3:
+            multiplier = multiplier[:, :, None]
+        lifted = block.astype(work)
+        lifted *= multiplier
+        numpy.rint(lifted, out=lifted)
+        numpy.clip(lifted, 0, maximum, out=lifted)
+        result[start:start + rows] = lifted
+    return result
