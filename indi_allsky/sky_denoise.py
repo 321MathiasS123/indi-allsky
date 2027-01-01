@@ -35,6 +35,12 @@ NLM_EXP_SCALE = (1 << 23) / np.log(2)
 NLM_EXP_BIAS = 127 * (1 << 23) - 8 * 60801
 NLM_SELF = float(np.array([NLM_EXP_BIAS], np.int32).view(np.float32)[0])
 NLM_FLOOR = float(np.array([int(NLM_EXP_BIAS - NLM_CUTOFF * NLM_EXP_SCALE)], np.int32).view(np.float32)[0])
+# A star's own colour counts from this many noise widths away from the usual star colour.
+STAR_COLOUR_TRUST = 2.0
+# The protected footprint of one star: row and column offsets, radius and protection taper.
+STAR_FOOTPRINT = np.array([(dy, dx, np.hypot(dy, dx), min(1.0, (6.5 - np.hypot(dy, dx)) / 2.5))
+                           for dy in range(-6, 7) for dx in range(-6, 7)
+                           if np.hypot(dy, dx) < 6.5], np.float32).T
 logger = logging.getLogger('indi_allsky')
 
 
@@ -228,6 +234,7 @@ def _denoise_linear(image, valid, strength=3, star_protection=1.0,
         return image.copy()
     result = _blend(image, filtered, evidence, 1, inplace=True)
     del filtered
+    _star_colours(image, result, evidence, evidence.pop('edge', None))
     result, _, _ = _repair_compact_lows(result, valid, diagnostics=False)
     prepared = _prepare_split(result, evidence, valid, return_distance=True)
     result = _apply(result, prepared, colour=1, brightness=0.5 + 0.125 * stronger,
@@ -406,7 +413,7 @@ def _source_evidence(image, valid=None, star_protection=1.0,
     edge = cv2.GaussianBlur(edge, (0, 0), 0.8)
     mask = np.maximum(mask, edge)
     points = np.column_stack((xx, yy, strengths))
-    evidence = dict(lum=lum, mask=mask, points=points, noise=noise)
+    evidence = dict(lum=lum, mask=mask, points=points, noise=noise, edge=edge)
     if processing_only:
         evidence['blur5'] = blur5
     if temporal:
@@ -812,6 +819,86 @@ def _blend(original, filtered, evidence, amount, *, inplace=False):
         np.add(original, filtered, out=filtered)
         return filtered
     return original + (filtered - original) * weight
+
+def _star_colours(original, result, evidence, edge):
+    """Give each faint protected star one colour in place of its pixels' colour noise.
+
+    Star protection returns the original pixels, and with them the colour
+    noise of every pixel, which shows as coloured speckle on faint stars.
+    The restored brightness stays. The colour is measured once per star over
+    its footprint and applied in proportion to the star's brightness. It
+    counts as far as it stands out from its own noise; otherwise the star
+    takes the usual star colour of the frame, or the sky colour when the
+    frame has too few clear stars. Resolved edges, and with them bright
+    stars, keep their original pixels.
+    """
+    points = evidence.get('points')
+    if edge is None or points is None or not len(points):
+        return result
+    dy, dx, radius, taper = STAR_FOOTPRINT
+    x, y = points[:, :2].astype(np.intp).T
+    width = result.shape[1]
+    # One flat pixel index per star and footprint position.
+    where = (y * width + x)[:, None] + (dy.astype(np.intp) * width + dx.astype(np.intp))
+    brightness = evidence['lum'].reshape(-1)[where]
+    finite = np.isfinite(brightness).all(axis=1)
+    if not finite.all():
+        where, brightness = where[finite], brightness[finite]
+    pixels = original.reshape(-1, 3)[where]
+    colour = pixels - brightness[:, :, None]
+    ring = radius >= 5
+    window = np.where(ring, 0, np.exp(-radius * radius / 5.12)).astype(np.float32)
+    area = float(window.sum())
+    sky_brightness = np.median(brightness[:, ring], axis=1)
+    sky = np.median(colour[:, ring], axis=1)
+    sky -= (sky @ WEIGHTS)[:, None]
+    star = brightness - sky_brightness[:, None]
+    colour -= sky[:, None]
+    # The noise of the frame, from the empty rings of about a thousand stars.
+    some = slice(None, None, len(where) // 1000 + 1)
+    ring_star, ring_colour = star[some][:, ring], colour[some][:, ring]
+    noise = 1.4826 * float(np.median(np.median(np.abs(ring_star), axis=1)))
+    colour_noise = 1.4826 * np.median(np.median(np.abs(ring_colour), axis=1), axis=0)
+    # Brightness is a mix of the three colours, so its noise and the colour
+    # noise move together. That part is not the star's colour.
+    together = np.median((ring_star[:, :, None] * ring_colour).mean(axis=1), axis=0)
+    floor = noise * noise * area
+    weighted = window * star
+    signal = (weighted * star).sum(axis=1) - floor
+    product = (weighted[:, :, None] * colour).sum(axis=1) - together * area
+    measured = product / np.maximum(signal, 0.5 * floor + 1e-12)[:, None]
+    clear = (signal > 25 * floor) & (pixels.max(axis=(1, 2)) < 0.9)
+    if np.count_nonzero(clear) >= 30:
+        usual = np.median(measured[clear], axis=0)
+        low, high = np.percentile(measured[clear], [1, 99], axis=0)
+        margin = 0.25 * (high - low)
+        measured = np.clip(measured, low - margin, high + margin)
+    else:
+        usual = np.median(sky, axis=0) / max(float(np.median(sky_brightness)), 1e-6)
+    deviation = (product - usual * signal[:, None]) / (
+        colour_noise * np.sqrt((weighted * weighted).sum(axis=1))[:, None] + 1e-12)
+    deviation = np.sqrt((deviation * deviation).sum(axis=1) / 2)
+    trust = np.clip(1 - (STAR_COLOUR_TRUST / np.maximum(deviation, 1e-6)) ** 2, 0, 1)
+    trust *= signal > 0.5 * floor
+    final = usual + trust[:, None] * (measured - usual)
+    final -= (final @ WEIGHTS)[:, None]
+    # Of the restored share of a pixel, the edge guard's part stays original.
+    restore = evidence.get('restore_mask', evidence['mask']).reshape(-1)[where]
+    amount = np.clip(restore - edge.reshape(-1)[where], 0, taper)
+    # Where footprints overlap, each pixel belongs to its nearest star.
+    nearest = np.full(edge.size, np.inf, np.float32)
+    np.minimum.at(nearest, where, np.broadcast_to(radius, where.shape))
+    rows, columns = np.nonzero((amount > 0) & (radius == nearest[where]))
+    change = final[rows] * star[rows, columns, None] - colour[rows, columns]
+    change *= amount[rows, columns, None]
+    # Assigning, not adding: a pixel halfway between two stars changes once.
+    target = 3 * where[rows, columns, None] + np.arange(3)
+    flat = result.reshape(-1)
+    flat[target] = flat[target] + change
+    if not np.shares_memory(flat, result):
+        result[...] = flat.reshape(result.shape)
+    return result
+
 
 def _repair_compact_lows(image, valid, threshold=3.0, max_area=16, *, diagnostics=True):
     """Lift small, significant negative excursions, leaving brighter channels."""
