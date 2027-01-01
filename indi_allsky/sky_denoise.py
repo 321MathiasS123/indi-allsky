@@ -11,18 +11,29 @@ this filter is intended for display images, not photometric measurements.
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
-import platform
 import time
 
 import cv2
 import numpy as np
 from scipy.ndimage import maximum_filter
 from scipy.spatial import cKDTree
-from skimage.restoration import denoise_nl_means
 
 WEIGHTS = np.array([0.114, 0.587, 0.299], dtype=np.float32)
 STAR_PROTECTION_DAY_ALT = -6.0
 STAR_PROTECTION_NIGHT_ALT = -8.0
+NLM_DISTANCE = 5
+NLM_HALO = NLM_DISTANCE + 2
+# One thread: the filter is a long series of short OpenCV calls, and Python
+# threads taking turns between such calls can stall each other on Linux.
+NLM_TILE = 128
+NLM_WORKERS = 1
+NLM_CUTOFF = 5.0
+# The reference filter weights patches with Schraudolph's exponential, which
+# builds the float32 bit pattern as an integer. Keeping it preserves the result.
+NLM_EXP_SCALE = (1 << 23) / np.log(2)
+NLM_EXP_BIAS = 127 * (1 << 23) - 8 * 60801
+NLM_SELF = float(np.array([NLM_EXP_BIAS], np.int32).view(np.float32)[0])
+NLM_FLOOR = float(np.array([int(NLM_EXP_BIAS - NLM_CUTOFF * NLM_EXP_SCALE)], np.int32).view(np.float32)[0])
 logger = logging.getLogger('indi_allsky')
 
 
@@ -696,43 +707,97 @@ def _original_highpass(evidence):
     return lum - cv2.GaussianBlur(lum, (0, 0), 2)
 
 
+class _NlmBlock:
+    """Work arrays for one block shape, with views for each half-plane shift."""
+
+    def __init__(self, rows, cols):
+        self.pixels = np.empty((rows, cols), np.float32)
+        self.weights = np.empty((rows, cols), np.float32)
+        self.total = np.empty((rows, cols), np.float32)
+        d = np.empty((rows, cols), np.float32)
+        s = np.empty((rows, cols), np.float32)
+        self.inner = np.s_[NLM_HALO:rows - NLM_HALO, NLM_HALO:cols - NLM_HALO]
+        self.shifts = []
+        for t_row in range(-NLM_DISTANCE, NLM_DISTANCE + 1):
+            top, bottom = max(0, -t_row), rows - max(0, t_row)
+            # Each pair weights both of its pixels, so half the shifts suffice.
+            for t_col in range(1 if t_row <= 0 else 0, NLM_DISTANCE + 1):
+                h, w = bottom - top, cols - t_col
+                # The reference patch covers rows r-1..r+2 and columns c-1..c+2.
+                a = np.s_[top + 1:top + h - 2, 1:w - 2]
+                b = np.s_[top + 1 + t_row:top + h - 2 + t_row, 1 + t_col:w - 2 + t_col]
+                self.shifts.append((
+                    self.pixels[top:bottom, :w], self.pixels[top + t_row:bottom + t_row, t_col:], d[:h, :w],
+                    d[:h, :w - 1], d[:h, 1:w], s[:h, :w - 1],
+                    s[:h, :w - 3], s[:h, 2:w - 1], d[:h, :w - 3],
+                    d[:h - 1, :w - 3], d[1:h, :w - 3], s[:h - 1, :w - 3],
+                    s[:h - 3, :w - 3], s[2:h - 1, :w - 3], d[:h - 3, :w - 3],
+                    s[:h - 3, :w - 3].view(np.int32),
+                    self.weights[a], self.weights[b], self.total[a], self.total[b],
+                    self.pixels[a], self.pixels[b]))
+
+    def run(self, scale, limit):
+        add, accumulate, product = cv2.add, cv2.accumulate, cv2.accumulateProduct
+        self.weights.fill(NLM_SELF)
+        cv2.multiply(self.pixels, NLM_SELF, dst=self.total)
+        for (first, second, squared, d0, d1, pairs, s0, s1, quads, d2, d3, rows, weight, s2, distance,
+             bits, weights_a, weights_b, total_a, total_b, pixels_a, pixels_b) in self.shifts:
+            cv2.subtract(first, second, dst=squared)
+            cv2.multiply(squared, squared, dst=squared)
+            # Sum each 4x4 patch: pairs and fours along the rows, then down the columns.
+            add(d0, d1, dst=pairs)
+            add(s0, s1, dst=quads)
+            add(d2, d3, dst=rows)
+            add(weight, s2, dst=distance)
+            # Cap distant patches just past the cutoff: larger distances would
+            # run through negative and not-a-number bit patterns.
+            cv2.threshold(distance, limit, 0, cv2.THRESH_TRUNC, dst=distance)
+            cv2.addWeighted(distance, scale, distance, 0, NLM_EXP_BIAS, dst=bits, dtype=cv2.CV_32S)
+            cv2.threshold(weight, NLM_FLOOR, 0, cv2.THRESH_TOZERO, dst=weight)
+            accumulate(weight, weights_a)
+            accumulate(weight, weights_b)
+            product(weight, pixels_b, total_a)
+            product(weight, pixels_a, total_b)
+
+
 def _nlm_luminance(lum, h):
-    """Run the same local filter in bounded, overlapping regions."""
-    options = dict(h=h, patch_size=5, patch_distance=5, sigma=0,
-                   fast_mode=True, preserve_range=True, channel_axis=None)
-    workers = min(4, os.cpu_count() or 1, max(1, len(lum) // 256))
-    if workers == 1:
-        return denoise_nl_means(lum, **options)
+    """Fast non-local means with 5-pixel patches and a 5-pixel search distance.
+
+    This is scikit-image's fast_mode filter built from OpenCV array operations
+    on cache-sized blocks. Results agree to float32 rounding, independent of
+    the block layout; the outer edge is reflected as before.
+    """
+    lum = np.ascontiguousarray(lum, np.float32)
     height, width = lum.shape
-    if platform.machine().lower().startswith(('arm', 'aarch64')):
-        # Small tiles reduce repeated main-memory traffic on the Pi. Desktop
-        # CPUs benefit more from wider strips and less reflected padding.
-        rows = [*range(0, height, 64), height]
-        columns = [*range(0, width, 64), width]
-    else:
-        rows = np.linspace(0, height, workers + 1, dtype=int)
-        columns = [0, width]
+    halo = NLM_HALO
+    padded = cv2.copyMakeBorder(lum, halo, halo, halo, halo, cv2.BORDER_REFLECT_101)
     result = np.empty_like(lum)
-    # Include both the search distance and patch radius at every internal edge.
-    # Keep the original outer edges so scikit-image's reflection stays unchanged.
-    halo = options['patch_distance'] + options['patch_size'] // 2
+    norm = h * h * 25
+    scale = -NLM_EXP_SCALE / norm
+    limit = 1.01 * NLM_CUTOFF * norm
+    workers = min(NLM_WORKERS, os.cpu_count() or 1, max(1, height // 256))
 
-    def run(position):
-        y, bottom, x, right = position
-        first, last = max(0, y - halo), min(height, bottom + halo)
-        left, edge = max(0, x - halo), min(width, right + halo)
-        cleaned = denoise_nl_means(lum[first:last, left:edge], **options)
-        result[y:bottom, x:right] = cleaned[y - first:bottom - first, x - left:right - left]
+    def run_row(y):
+        bottom = min(height, y + NLM_TILE)
+        blocks = {}
+        for x in range(0, width, NLM_TILE):
+            right = min(width, x + NLM_TILE)
+            shape = (bottom - y + 2 * halo, right - x + 2 * halo)
+            block = blocks.get(shape)
+            if block is None:
+                block = blocks[shape] = _NlmBlock(*shape)
+            np.copyto(block.pixels, padded[y:bottom + 2 * halo, x:right + 2 * halo])
+            block.run(scale, limit)
+            cv2.divide(block.total[block.inner], block.weights[block.inner], dst=result[y:bottom, x:right])
 
-    def run_row(bounds):
-        y, bottom = bounds
-        for x, right in zip(columns, columns[1:]):
-            run((y, bottom, x, right))
-
-    # NLM releases the GIL. Each worker writes only its non-overlapping interior.
-    # Batch existing tiles by row to reduce scheduling; tile arithmetic is unchanged.
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(run_row, zip(rows, rows[1:])))
+    rows = range(0, height, NLM_TILE)
+    if workers == 1:
+        for y in rows:
+            run_row(y)
+    else:
+        # OpenCV releases the GIL. Each worker owns its blocks and result rows.
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(run_row, rows))
     return result
 
 
