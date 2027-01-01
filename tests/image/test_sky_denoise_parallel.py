@@ -31,57 +31,71 @@ def _serial(image):
     )
 
 
-@pytest.mark.parametrize('shape', [(513, 137), (769, 131)])
-@pytest.mark.parametrize('noncontiguous', [False, True])
-@pytest.mark.parametrize('machine', ['aarch64', 'armv7l', 'AMD64'])
-def test_row_batching_preserves_original_individual_tile_arithmetic_exactly(
-        monkeypatch, shape, noncontiguous, machine):
-    monkeypatch.setattr(sky_denoise.os, 'cpu_count', lambda: 4)
-    monkeypatch.setattr(sky_denoise.platform, 'machine', lambda: machine)
-    image = _scene(*shape, noncontiguous=noncontiguous)
-    original = image.copy()
-    height, width = shape
-    workers = min(4, height // 256)
-    rows = [*range(0, height, 64), height] if machine != 'AMD64' else np.linspace(
-        0, height, workers + 1, dtype=int)
-    columns = [*range(0, width, 64), width] if machine != 'AMD64' else [0, width]
-    expected = np.empty_like(image)
-    # Preserve the old independent call for every tile, with its exact seven-pixel
-    # halo. Whole-frame NLM is a different floating-point accumulation reference.
-    for top, bottom in zip(rows, rows[1:]):
-        for left, right in zip(columns, columns[1:]):
-            y0, y1 = max(0, top - 7), min(height, bottom + 7)
-            x0, x1 = max(0, left - 7), min(width, right + 7)
-            tile = _serial(image[y0:y1, x0:x1])
-            expected[top:bottom, left:right] = tile[top-y0:bottom-y0, left-x0:right-x0]
-    actual = sky_denoise._nlm_luminance(image, .025)
-    np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_array_equal(image, original)
+# The OpenCV filter repeats scikit-image's arithmetic in float32 array steps;
+# measured differences stay below 2e-6 of full scale, under 0.1 of a 16-bit step.
+ROUNDING = 2e-6
 
 
 @pytest.mark.parametrize('shape', [(513, 137), (1053, 531)])
 @pytest.mark.parametrize('noncontiguous', [False, True])
-@pytest.mark.parametrize('machine', ['aarch64', 'armv7l', 'AMD64'])
-def test_parallel_nlm_matches_whole_image_at_seams_and_outer_edges(
-        monkeypatch, shape, noncontiguous, machine):
+@pytest.mark.parametrize('workers', [1, 4])
+def test_nlm_matches_scikit_image_at_seams_and_outer_edges(
+        monkeypatch, shape, noncontiguous, workers):
     monkeypatch.setattr(sky_denoise.os, 'cpu_count', lambda: 4)
-    monkeypatch.setattr(sky_denoise.platform, 'machine', lambda: machine)
+    monkeypatch.setattr(sky_denoise, 'NLM_WORKERS', workers)
+    monkeypatch.setattr(sky_denoise, 'NLM_TILE', 128)
     image = _scene(*shape, noncontiguous=noncontiguous)
     original = image.copy()
     expected = _serial(image)
     actual = sky_denoise._nlm_luminance(image, 0.025)
 
     assert actual.shape == image.shape and actual.dtype == image.dtype
-    # Independent integral-image accumulation can differ by float32 roundoff.
     # The whole-array comparison includes faint sources, discontinuities,
-    # internal tile seams/corners and the original image's reflected borders.
-    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-7)
+    # internal block seams/corners and the original image's reflected borders.
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=ROUNDING)
     np.testing.assert_array_equal(image, original)
+
+
+@pytest.mark.parametrize('tile', [64, 96, 2048])
+def test_nlm_result_does_not_depend_on_block_layout_or_threads(monkeypatch, tile):
+    image = _scene(769, 531)
+    monkeypatch.setattr(sky_denoise.os, 'cpu_count', lambda: 4)
+    expected = sky_denoise._nlm_luminance(image, 0.025)
+    monkeypatch.setattr(sky_denoise, 'NLM_WORKERS', 4)
+    monkeypatch.setattr(sky_denoise, 'NLM_TILE', tile)
+    actual = sky_denoise._nlm_luminance(image, 0.025)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-7)
+
+
+@pytest.mark.parametrize('h', [0.5, 0.01, 1e-4, 1e-7])
+def test_nlm_matches_scikit_image_for_saturated_and_black_regions(h):
+    rng = np.random.default_rng(99)
+    image = np.clip(rng.normal(0.5, 0.5, (150, 171)), 0, 1).astype(np.float32)
+    image[40:55] = 0
+    image[70:85, 30:90] = 1
+    image[100:, 120:] = rng.normal(0.02, 0.001, (50, 51))
+    expected = denoise_nl_means(
+        image, h=h, patch_size=5, patch_distance=5, sigma=0,
+        fast_mode=True, preserve_range=True, channel_axis=None,
+    )
+    actual = sky_denoise._nlm_luminance(image, h)
+    # Very different patches overflow the integer exponent; they must get no weight.
+    assert np.isfinite(actual).all()
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=ROUNDING)
+
+
+@pytest.mark.parametrize('shape', [(5, 9), (31, 71), (129, 7)])
+def test_nlm_matches_scikit_image_for_frames_smaller_than_the_search_window(shape):
+    image = np.random.default_rng(7).normal(0.2, 0.025, shape).astype(np.float32)
+    np.testing.assert_allclose(
+        sky_denoise._nlm_luminance(image, 0.025), _serial(image), rtol=0, atol=ROUNDING,
+    )
 
 
 @pytest.mark.parametrize('height,cpu_count', [(31, 4), (511, 4), (1053, 1), (513, None)])
 def test_small_frames_and_single_cpu_use_serial_fallback(monkeypatch, height, cpu_count):
     monkeypatch.setattr(sky_denoise.os, 'cpu_count', lambda: cpu_count)
+    monkeypatch.setattr(sky_denoise, 'NLM_WORKERS', 4)
 
     def unexpected_pool(*args, **kwargs):
         pytest.fail('Serial filtering must not create a thread pool')
@@ -89,7 +103,7 @@ def test_small_frames_and_single_cpu_use_serial_fallback(monkeypatch, height, cp
     monkeypatch.setattr(sky_denoise, 'ThreadPoolExecutor', unexpected_pool)
     image = _scene(height, 71)
     np.testing.assert_allclose(
-        sky_denoise._nlm_luminance(image, 0.025), _serial(image), rtol=0, atol=1e-7,
+        sky_denoise._nlm_luminance(image, 0.025), _serial(image), rtol=0, atol=ROUNDING,
     )
 
 
@@ -129,3 +143,19 @@ def test_flat_sky_has_no_pit_correction_or_empty_selection_failure():
     np.testing.assert_array_equal(result, original)
     np.testing.assert_array_equal(image, original)
     assert stats['pixels'] == 0 and stats['mean_linear_luma_added'] == 0
+
+
+def test_default_filter_uses_two_threads(monkeypatch):
+    # Two threads measured fastest on a Raspberry Pi 5; four stalled each other.
+    monkeypatch.setattr(sky_denoise.os, 'cpu_count', lambda: 4)
+    pool = sky_denoise.ThreadPoolExecutor
+    started = []
+
+    def counted(*args, **kwargs):
+        started.append(kwargs['max_workers'])
+        return pool(*args, **kwargs)
+
+    monkeypatch.setattr(sky_denoise, 'ThreadPoolExecutor', counted)
+    image = _scene(1053, 71)
+    np.testing.assert_allclose(sky_denoise._nlm_luminance(image, 0.025), _serial(image), rtol=0, atol=ROUNDING)
+    assert started == [2]

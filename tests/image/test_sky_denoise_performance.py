@@ -31,6 +31,7 @@ def _reference_linear(image, valid, strength, star_protection):
     if sigma <= 1e-8:
         return image.copy()
     result = sky_denoise._blend(image, filtered, evidence, 1)
+    sky_denoise._star_colours(image, result, evidence, evidence.get('edge'))
     result, _, _ = sky_denoise._repair_compact_lows(result, valid)
     prepared = sky_denoise._prepare_split(result, evidence, valid)
     result = sky_denoise._apply(result, prepared, colour=1,
